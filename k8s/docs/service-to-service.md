@@ -88,4 +88,5 @@ kubectl delete svc,httproute -n <namespace> -l nullplatform.io/stable-service=tr
 
 ## Limits
 
+- Route ownership: the `base` chart (`gateway.inCluster.routeOwnership`, on by default, Kubernetes >= 1.30) rejects HTTPRoutes/GRPCRoutes that claim a `.svc` name of another namespace. With it off, any namespace allowed to create routes can take a scope's traffic.
 - No access control between workloads: any pod in the cluster can call any scope's stable name, as with a plain k8s Service. In `shared` mode the in-cluster routes are also reachable from the VPC through the private load balancer if its security group opens the ports. Restricting callers (e.g. an Istio `AuthorizationPolicy` on the gateway) is out of scope for this version.
