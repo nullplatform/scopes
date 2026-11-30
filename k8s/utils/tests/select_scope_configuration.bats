@@ -1,5 +1,4 @@
 #!/usr/bin/env bats
-# Unit tests for k8s/utils/select_scope_configuration
 
 setup() {
   export PROJECT_ROOT="$(cd "$BATS_TEST_DIRNAME/../../.." && pwd)"
@@ -40,7 +39,7 @@ read_enabled() {
   run np_select_scope_configuration
   np_select_scope_configuration
 
-  [[ "$output" != *"warn"* ]] || false
+  assert_equal "$output" ""
   assert_equal "$CONTEXT" "$once"
 }
 
@@ -50,7 +49,12 @@ read_enabled() {
 
   run np_select_scope_configuration
 
-  assert_contains "$output" "No scope-configurations provider of spec 'containers-other'"
+  local expected
+  expected=$(cat <<'EOF'
+warn ⚠️  No scope-configurations provider of spec 'containers-other' (SCOPE_CONFIGURATION_SLUG) applies here; using the one the CLI put at the top level, which may belong to another scope type
+EOF
+)
+  assert_equal "$output" "$expected"
   np_select_scope_configuration >/dev/null
   assert_equal "$CONTEXT" "$before"
   assert_equal "$(read_enabled)" "false"
@@ -68,7 +72,7 @@ read_enabled() {
 
 @test "select_scope_configuration: the scope build_context selects it before reading any setting" {
   run grep -n 'np_select_scope_configuration\|get_config_value \\' "$PROJECT_ROOT/k8s/scope/build_context"
-  [[ "$(echo "$output" | head -1)" == *"np_select_scope_configuration"* ]] || false
+  assert_equal "$(echo "$output" | head -1 | cut -d: -f2-)" "np_select_scope_configuration"
   run grep -c 'np_select_scope_configuration' "$PROJECT_ROOT/k8s/utils/resolve_k8s_namespace"
   assert_equal "$output" "1"
 }

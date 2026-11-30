@@ -1,9 +1,5 @@
 #!/bin/bash
 
-# Resolves the service-to-service settings (docs/service-to-service.md).
-# Prints the settings as JSON, or nothing when the feature is disabled.
-# Needs GATEWAY_NAME, GATEWAY_NAMESPACE and SCOPE_VISIBILITY.
-
 resolve_service_to_service() {
   local enabled mode gateway_name gateway_default listener_prefix cluster_domain name_pattern
 
@@ -91,9 +87,7 @@ resolve_service_to_service() {
       listener_prefix: $listener_prefix, cluster_domain: $cluster_domain, name_pattern: $name_pattern}'
 }
 
-# Adds the stable name's hostnames once names.stable_service is resolved.
-# <svc>.<ns> only in dedicated mode: the shared gateway's listener accepts *.svc.<cluster domain> only.
-# No bare <svc>: the same name in two namespaces would share one Host and the oldest route would win.
+# No bare <svc>: two namespaces would share one Host; <svc>.<ns> only in dedicated, the shared listener takes *.svc.<domain>.
 service_to_service_hostnames() {
   echo "$CONTEXT" | jq '
     if .service_to_service.enabled == true then
