@@ -80,7 +80,7 @@ EOF
 get ingress -n nullplatform -l scope_id=123456 -o jsonpath={.items[*].metadata.name}
 get httproute -n nullplatform -l scope_id=123456 -o jsonpath={.items[*].metadata.name}
 get ingress -n nullplatform -l scope_id=123456 -o jsonpath={.items[*].metadata.name}
-get service -n nullplatform -l nullplatform.io/stable-service=true,scope_id=123456 -o jsonpath={.items[*].metadata.name}
+get service -n nullplatform -l nullplatform.io/stable-service=true,scope_id=123456,!nullplatform.io/stable-service-custom -o jsonpath={.items[*].metadata.name}
 EOF
 )
 	assert_equal "$(cat "$KUBECTL_LOG")" "$expected"
@@ -117,4 +117,36 @@ EOF
 	}
 	run np_naming_discover_scope nullplatform 123456
 	assert_equal "$output" "k-8-s-production-123456-internet-facing"
+}
+
+@test "stable_service: a custom name from the scope is used as is, without looking up the cluster" {
+	export CONTEXT="$(jq '.scope.capabilities.service_to_service_name = "checkout"' <<< "$CONTEXT")"
+	kubectl() { echo "$*" >> "$KUBECTL_LOG"; echo ""; }
+	names="$(np_naming_resolve)"
+	assert_equal "$(jq -r .stable_service <<< "$names")" "checkout"
+	local expected
+	expected=$(cat <<'EOF2'
+get ingress -n nullplatform -l scope_id=123456 -o jsonpath={.items[*].metadata.name}
+get httproute -n nullplatform -l scope_id=123456 -o jsonpath={.items[*].metadata.name}
+get ingress -n nullplatform -l scope_id=123456 -o jsonpath={.items[*].metadata.name}
+EOF2
+)
+	assert_equal "$(cat "$KUBECTL_LOG")" "$expected"
+}
+
+@test "stable_service: a custom name replaces the existing pattern name" {
+	export CONTEXT="$(jq '.scope.capabilities.service_to_service_name = "checkout"' <<< "$CONTEXT")"
+	kubectl() { [ "$2" = "service" ] && echo "checkout-api-production"; return 0; }
+	assert_equal "$(np_naming_resolve | jq -r .stable_service)" "checkout"
+}
+
+@test "stable_service: clearing the custom name goes back to the pattern, not the custom name in the cluster" {
+	kubectl() {
+		echo "$*" >> "$KUBECTL_LOG"
+		[ "$2" = "service" ] && [[ "$*" != *"!nullplatform.io/stable-service-custom"* ]] && echo "checkout"
+		return 0
+	}
+	names="$(np_naming_resolve 2>/dev/null)"
+	assert_equal "$(jq -r .stable_service <<< "$names")" "checkout-api-production"
+	assert_equal "$(tail -1 "$KUBECTL_LOG")" "get service -n nullplatform -l nullplatform.io/stable-service=true,scope_id=123456,!nullplatform.io/stable-service-custom -o jsonpath={.items[*].metadata.name}"
 }
