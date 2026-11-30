@@ -1,6 +1,4 @@
 #!/usr/bin/env bats
-# Checks k8s/specs/scope-configuration.json.tpl: it renders to valid JSON, its schema is well formed,
-# and it declares every key the k8s scripts read from the scope-configurations provider.
 
 setup() {
   REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/../../.." && pwd)"
@@ -13,7 +11,6 @@ render() {
   sed -E 's/"\{\{ +env\.Getenv +"NRN" +\}\}"/"'"$NRN"'"/' "$TEMPLATE"
 }
 
-# Every path read as .providers["scope-configurations"].<path> under k8s/, tests excluded.
 read_paths() {
   grep -rhoE '(providers\[\\?"scope-configurations\\?"\]|providers\.scope-configurations)\.[a-z_${}.]+' \
     "$REPO_ROOT/k8s" --exclude-dir=tests --exclude='*.md' \
@@ -22,7 +19,6 @@ read_paths() {
     | sort -u
 }
 
-# Schema paths down to the ones the scripts read (a key read whole, e.g. object_modifiers, is not descended).
 schema_paths() {
   render | jq -r --argjson read "$(read_paths | jq -R . | jq -s .)" '
     def walk_props($prefix):

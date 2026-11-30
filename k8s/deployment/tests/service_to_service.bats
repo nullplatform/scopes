@@ -1,7 +1,4 @@
 #!/usr/bin/env bats
-# =============================================================================
-# Unit tests for the service-to-service checks of deployment/build_context
-# =============================================================================
 
 setup() {
   export PROJECT_ROOT="$(cd "$BATS_TEST_DIRNAME/../../.." && pwd)"
@@ -56,10 +53,18 @@ setup() {
   run resolve_service_to_service_ports
 
   [ "$status" -eq 1 ]
-  assert_contains "$output" "❌ service_to_service needs the Istio gateway ingress templates, but this scope uses: \$SERVICE_PATH/deployment/templates/initial-ingress.yaml.tpl"
-  assert_contains "$output" "💡 Possible causes:"
-  assert_contains "$output" "🔧 How to fix:"
-  assert_contains "$output" "   • Or disable networking.service_to_service.enabled for this scope"
+  local expected
+  expected=$(cat <<'EOF'
+❌ service_to_service needs the Istio gateway ingress templates, but this scope uses: $SERVICE_PATH/deployment/templates/initial-ingress.yaml.tpl
+
+💡 Possible causes:
+   - The scope is exposed through a load balancer Ingress (e.g. ALB), which has no Gateway API HTTPRoute to share its traffic split with
+🔧 How to fix:
+   • Use the istio HTTPRoute ingress templates (INITIAL_INGRESS_PATH and BLUE_GREEN_INGRESS_PATH under deployment/templates/istio)
+   • Or disable networking.service_to_service.enabled for this scope
+EOF
+)
+  assert_equal "$output" "$expected"
 }
 
 @test "service_to_service: fails when only the blue-green template is not istio" {
@@ -69,7 +74,18 @@ setup() {
   run resolve_service_to_service_ports
 
   [ "$status" -eq 1 ]
-  assert_contains "$output" "but this scope uses: \$SERVICE_PATH/deployment/templates/blue-green-ingress.yaml.tpl"
+  local expected
+  expected=$(cat <<'EOF'
+❌ service_to_service needs the Istio gateway ingress templates, but this scope uses: $SERVICE_PATH/deployment/templates/blue-green-ingress.yaml.tpl
+
+💡 Possible causes:
+   - The scope is exposed through a load balancer Ingress (e.g. ALB), which has no Gateway API HTTPRoute to share its traffic split with
+🔧 How to fix:
+   • Use the istio HTTPRoute ingress templates (INITIAL_INGRESS_PATH and BLUE_GREEN_INGRESS_PATH under deployment/templates/istio)
+   • Or disable networking.service_to_service.enabled for this scope
+EOF
+)
+  assert_equal "$output" "$expected"
 }
 
 @test "service_to_service: fails on ARO clusters" {
@@ -78,9 +94,17 @@ setup() {
   run resolve_service_to_service_ports
 
   [ "$status" -eq 1 ]
-  assert_contains "$output" "❌ service_to_service is not supported with GATEWAY_TYPE 'aro_cluster'"
-  assert_contains "$output" "💡 Possible causes:"
-  assert_contains "$output" "🔧 How to fix:"
+  local expected
+  expected=$(cat <<'EOF'
+❌ service_to_service is not supported with GATEWAY_TYPE 'aro_cluster'
+
+💡 Possible causes:
+   - ARO scopes receive traffic through OpenShift Routes, not an Istio gateway, so there is no gateway to route in-cluster calls through
+🔧 How to fix:
+   • Disable networking.service_to_service.enabled for this scope
+EOF
+)
+  assert_equal "$output" "$expected"
 }
 
 @test "service_to_service: fails on ports the gateway reserves" {
@@ -90,7 +114,18 @@ setup() {
   run resolve_service_to_service_ports
 
   [ "$status" -eq 1 ]
-  assert_contains "$output" "❌ service_to_service cannot expose port(s) 15021, 443, 15090: the gateway reserves them"
+  local expected
+  expected=$(cat <<'EOF'
+❌ service_to_service cannot expose port(s) 15021, 443, 15090: the gateway reserves them
+
+💡 Possible causes:
+   - 443 and Istio's own ports (15000-15090) cannot be in-cluster gateway listeners
+🔧 How to fix:
+   • Serve on another main_http_port or additional port
+   • Or disable networking.service_to_service.enabled for this scope
+EOF
+)
+  assert_equal "$output" "$expected"
 }
 
 @test "service_to_service: a failing check aborts the full build_context" {
@@ -113,7 +148,37 @@ setup() {
   run source "$PROJECT_ROOT/k8s/deployment/build_context"
 
   [ "$status" -ne 0 ]
-  assert_contains "$output" "❌ service_to_service needs the Istio gateway ingress templates"
+  local expected
+  expected=$(cat <<'EOF'
+🔍 Validating namespace 'apps' exists...
+   ✅ Namespace 'apps' exists
+⚠️  Using the default domain nullapps.io for scope (visibility: private)
+   • Set networking.domain_name (or networking.private_domain_name for private scopes) in scope-configurations or cloud-providers to use your own domain
+🔍 Resolving ALB for visibility=internal (DNS_TYPE=external_dns)
+📋 Base ALB from configuration: 'k8s-nullplatform-internal'
+📋 DNS type is 'external_dns', skipping Route53 lookup and load balancing
+📋 Scope: 123 | Visibility: private | Domain: x.io
+📋 Namespace: apps | Region: us-east-1 | Gateway: gateway-internal | ALB: k8s-nullplatform-internal
+📋 Gateways: gateways/gateway-internal
+✅ Scope context built successfully
+📝 Running action 'start-initial' (current status: 'creating', expected: creating, waiting_for_instances or running)
+📋 Traffic proxy: nginx
+⚠️  The traffic manager sidecar is using the 'latest' tag because no version is configured
+   'latest' moves with every release, so the sidecar can change between deployments
+   Set 'traffic_manager.version' in the container-orchestration provider to pin it
+🔍 main_http_port resolved to 8080
+🔍 main_traffic_manager_port resolved to 80
+🔍 prestop_sleep_mode resolved to exec
+❌ service_to_service needs the Istio gateway ingress templates, but this scope uses: $SERVICE_PATH/deployment/templates/initial-ingress.yaml.tpl
+
+💡 Possible causes:
+   - The scope is exposed through a load balancer Ingress (e.g. ALB), which has no Gateway API HTTPRoute to share its traffic split with
+🔧 How to fix:
+   • Use the istio HTTPRoute ingress templates (INITIAL_INGRESS_PATH and BLUE_GREEN_INGRESS_PATH under deployment/templates/istio)
+   • Or disable networking.service_to_service.enabled for this scope
+EOF
+)
+  assert_equal "$output" "$expected"
   rm -rf "$NP_OUTPUT_DIR"
 }
 
