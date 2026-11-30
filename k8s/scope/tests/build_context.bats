@@ -835,6 +835,15 @@ scope_runs_in() {
   assert_equal "$(echo "$CONTEXT" | jq -c '.service_to_service | [.mode, .gateway_name, .listener_prefix, .gateway_host]')" '["dedicated","co-in-cluster","s2s-","co-in-cluster-istio.gateways.svc.corp.local"]'
 }
 
+@test "build_context: service-to-service on a public scope uses the private gateway the private ingress uses" {
+  export CONTEXT=$(echo "$CONTEXT" | jq '.providers["container-orchestration"].gateway.service_to_service = {"enabled": true}
+    | .providers["scope-configurations"].networking.gateway_private_name = "sc-gateway-private"')
+
+  source "$SCRIPT"
+
+  assert_equal "$(echo "$CONTEXT" | jq -c '.service_to_service | [.mode, .gateway_name]')" '["shared","sc-gateway-private"]'
+}
+
 @test "build_context: service-to-service ignores the env vars and scope-configurations" {
   export SERVICE_TO_SERVICE_ENABLED=true SERVICE_TO_SERVICE_MODE=dedicated
   export CONTEXT=$(echo "$CONTEXT" | jq '.providers["scope-configurations"].networking.service_to_service = {"enabled": true, "mode": "dedicated"}')

@@ -61,7 +61,7 @@ setup() {
    - The scope is exposed through a load balancer Ingress (e.g. ALB), which has no Gateway API HTTPRoute to share its traffic split with
 🔧 How to fix:
    • Use the istio HTTPRoute ingress templates (INITIAL_INGRESS_PATH and BLUE_GREEN_INGRESS_PATH under deployment/templates/istio)
-   • Or disable networking.service_to_service.enabled for this scope
+   • Or disable gateway.service_to_service.enabled in the container-orchestration provider
 EOF
 )
   assert_equal "$output" "$expected"
@@ -82,7 +82,7 @@ EOF
    - The scope is exposed through a load balancer Ingress (e.g. ALB), which has no Gateway API HTTPRoute to share its traffic split with
 🔧 How to fix:
    • Use the istio HTTPRoute ingress templates (INITIAL_INGRESS_PATH and BLUE_GREEN_INGRESS_PATH under deployment/templates/istio)
-   • Or disable networking.service_to_service.enabled for this scope
+   • Or disable gateway.service_to_service.enabled in the container-orchestration provider
 EOF
 )
   assert_equal "$output" "$expected"
@@ -101,7 +101,7 @@ EOF
 💡 Possible causes:
    - ARO scopes receive traffic through OpenShift Routes, not an Istio gateway, so there is no gateway to route in-cluster calls through
 🔧 How to fix:
-   • Disable networking.service_to_service.enabled for this scope
+   • Disable gateway.service_to_service.enabled in the container-orchestration provider
 EOF
 )
   assert_equal "$output" "$expected"
@@ -122,7 +122,7 @@ EOF
    - 443 and Istio's own ports (15000-15090) cannot be in-cluster gateway listeners
 🔧 How to fix:
    • Serve on another main_http_port or additional port
-   • Or disable networking.service_to_service.enabled for this scope
+   • Or disable gateway.service_to_service.enabled in the container-orchestration provider
 EOF
 )
   assert_equal "$output" "$expected"
@@ -174,7 +174,7 @@ EOF
    - The scope is exposed through a load balancer Ingress (e.g. ALB), which has no Gateway API HTTPRoute to share its traffic split with
 🔧 How to fix:
    • Use the istio HTTPRoute ingress templates (INITIAL_INGRESS_PATH and BLUE_GREEN_INGRESS_PATH under deployment/templates/istio)
-   • Or disable networking.service_to_service.enabled for this scope
+   • Or disable gateway.service_to_service.enabled in the container-orchestration provider
 EOF
 )
   assert_equal "$output" "$expected"
