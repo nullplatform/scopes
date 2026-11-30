@@ -608,5 +608,5 @@ EOF
   run bash -c "source '$BATS_TEST_DIRNAME/../../utils/diagnose_utils' && source '$BATS_TEST_DIRNAME/../../service/service_port_configuration'"
 
   [ "$status" -eq 0 ]
-  [[ "$output" != *"checkout-api-production"* ]] || false
+  assert_equal "$output" ''
 }

@@ -1,8 +1,4 @@
 #!/usr/bin/env bats
-# =============================================================================
-# Unit tests for the service-to-service checks of
-# deployment/networking/gateway/validate_gateways
-# =============================================================================
 
 setup() {
   export PROJECT_ROOT="$(cd "$BATS_TEST_DIRNAME/../../../../.." && pwd)"
@@ -76,17 +72,37 @@ mock_tracing() {
 
   [ "$status" -eq 0 ]
   assert_equal "$(cat "$KUBECTL_LOG")" "get gateway gateway-internal -n gateways -o name"
-  [[ "$output" != *"Service-to-service"* ]] || false
+  local expected
+  expected=$(cat <<'EOF'
+🔍 Validating gateways referenced by the HTTPRoute...
+✅ Gateway 'gateways/gateway-internal' exists
+✅ All gateways exist: gateways/gateway-internal
+EOF
+)
+  assert_equal "$output" "$expected"
 }
 
 @test "service_to_service: succeeds when the gateway has every listener and the name is free" {
   run bash -c 'source "$SCRIPT"'
 
   [ "$status" -eq 0 ]
-  assert_contains "$output" "✅ All gateways exist: gateways/gateway-internal"
-  assert_contains "$output" "✅ Service-to-service routing ready: checkout-api-production.apps.svc.cluster.local through gateways/gateway-internal"
-  assert_contains "$(cat "$KUBECTL_LOG")" "get gateway gateway-internal -n gateways -o json"
-  assert_contains "$(cat "$KUBECTL_LOG")" "get service checkout-api-production -n apps -o json"
+  local expected
+  expected=$(cat <<'EOF'
+🔍 Validating gateways referenced by the HTTPRoute...
+✅ Gateway 'gateways/gateway-internal' exists
+✅ All gateways exist: gateways/gateway-internal
+🔍 Validating service-to-service routing for checkout-api-production.apps.svc.cluster.local...
+✅ Service-to-service routing ready: checkout-api-production.apps.svc.cluster.local through gateways/gateway-internal
+EOF
+)
+  assert_equal "$output" "$expected"
+  expected=$(cat <<'EOF'
+get gateway gateway-internal -n gateways -o name
+get gateway gateway-internal -n gateways -o json
+get service checkout-api-production -n apps -o json
+EOF
+)
+  assert_equal "$(cat "$KUBECTL_LOG")" "$expected"
 }
 
 @test "service_to_service: succeeds when the stable Service already belongs to this scope" {
@@ -95,7 +111,16 @@ mock_tracing() {
   run bash -c 'source "$SCRIPT"'
 
   [ "$status" -eq 0 ]
-  assert_contains "$output" "✅ Service-to-service routing ready"
+  local expected
+  expected=$(cat <<'EOF'
+🔍 Validating gateways referenced by the HTTPRoute...
+✅ Gateway 'gateways/gateway-internal' exists
+✅ All gateways exist: gateways/gateway-internal
+🔍 Validating service-to-service routing for checkout-api-production.apps.svc.cluster.local...
+✅ Service-to-service routing ready: checkout-api-production.apps.svc.cluster.local through gateways/gateway-internal
+EOF
+)
+  assert_equal "$output" "$expected"
 }
 
 @test "service_to_service: fails naming every missing listener" {
@@ -104,11 +129,27 @@ mock_tracing() {
   run bash -c 'source "$SCRIPT"'
 
   [ "$status" -eq 1 ]
-  assert_contains "$output" "❌ Gateway 'gateways/gateway-internal' has no listener for the scope's HTTP/gRPC ports: in-cluster-8080 in-cluster-8081"
-  assert_contains "$output" "💡 Possible causes:"
-  assert_contains "$output" "🔧 How to fix:"
-  assert_contains "$output" "   - Add the ports to gateway.inCluster.ports (base chart) or gateway_in_cluster_ports (base tofu module)"
-  [[ "$(cat "$KUBECTL_LOG")" != *"get service"* ]] || false
+  local expected
+  expected=$(cat <<'EOF'
+🔍 Validating gateways referenced by the HTTPRoute...
+✅ Gateway 'gateways/gateway-internal' exists
+✅ All gateways exist: gateways/gateway-internal
+🔍 Validating service-to-service routing for checkout-api-production.apps.svc.cluster.local...
+❌ Gateway 'gateways/gateway-internal' has no listener for the scope's HTTP/gRPC ports: in-cluster-8080 in-cluster-8081
+💡 Possible causes:
+   - Clients call the stable name on the ports the application serves, and the gateway only listens on its configured in-cluster ports
+🔧 How to fix:
+   - Add the ports to gateway.inCluster.ports (base chart) or gateway_in_cluster_ports (base tofu module)
+   - Or serve on a port the gateway already listens on: kubectl get gateway gateway-internal -n gateways -o jsonpath='{.spec.listeners[*].name}'
+EOF
+)
+  assert_equal "$output" "$expected"
+  expected=$(cat <<'EOF'
+get gateway gateway-internal -n gateways -o name
+get gateway gateway-internal -n gateways -o json
+EOF
+)
+  assert_equal "$(cat "$KUBECTL_LOG")" "$expected"
 }
 
 @test "service_to_service: honours a custom listener prefix" {
@@ -118,6 +159,16 @@ mock_tracing() {
   run bash -c 'source "$SCRIPT"'
 
   [ "$status" -eq 0 ]
+  local expected
+  expected=$(cat <<'EOF'
+🔍 Validating gateways referenced by the HTTPRoute...
+✅ Gateway 'gateways/gateway-internal' exists
+✅ All gateways exist: gateways/gateway-internal
+🔍 Validating service-to-service routing for checkout-api-production.apps.svc.cluster.local...
+✅ Service-to-service routing ready: checkout-api-production.apps.svc.cluster.local through gateways/gateway-internal
+EOF
+)
+  assert_equal "$output" "$expected"
 }
 
 @test "service_to_service: fails when the in-cluster gateway does not exist" {
@@ -127,8 +178,22 @@ mock_tracing() {
   run bash -c 'source "$SCRIPT"'
 
   [ "$status" -eq 1 ]
-  assert_contains "$output" "❌ In-cluster gateway 'gateways/gateway-in-cluster' not found"
-  assert_contains "$output" "   - The in-cluster gateway is not installed (gateway.inCluster in the base chart, gateway_in_cluster_enabled in the base tofu module)"
+  local expected
+  expected=$(cat <<'EOF'
+🔍 Validating gateways referenced by the HTTPRoute...
+✅ Gateway 'gateways/gateway-internal' exists
+✅ All gateways exist: gateways/gateway-internal
+🔍 Validating service-to-service routing for checkout-api-production.apps.svc.cluster.local...
+❌ In-cluster gateway 'gateways/gateway-in-cluster' not found
+💡 Possible causes:
+   - The in-cluster gateway is not installed (gateway.inCluster in the base chart, gateway_in_cluster_enabled in the base tofu module)
+   - service_to_service.mode or service_to_service.gateway_name does not match how the cluster was installed
+🔧 How to fix:
+   - List the gateways in the cluster: kubectl get gateways -n gateways
+   - Enable the in-cluster gateway, or fix service_to_service.mode / service_to_service.gateway_name
+EOF
+)
+  assert_equal "$output" "$expected"
 }
 
 @test "service_to_service: reports an API error on the gateway separately from a missing one" {
@@ -137,8 +202,21 @@ mock_tracing() {
   run bash -c 'source "$SCRIPT"'
 
   [ "$status" -eq 1 ]
-  assert_contains "$output" "❌ Could not check gateway 'gateways/gateway-internal'"
-  [[ "$output" != *"not found"* ]] || false
+  local expected
+  expected=$(cat <<'EOF'
+🔍 Validating gateways referenced by the HTTPRoute...
+✅ Gateway 'gateways/gateway-internal' exists
+✅ All gateways exist: gateways/gateway-internal
+🔍 Validating service-to-service routing for checkout-api-production.apps.svc.cluster.local...
+❌ Could not check gateway 'gateways/gateway-internal': Error from server (Forbidden): gateways.gateway.networking.k8s.io "gateway-internal" is forbidden
+💡 Possible causes:
+   - The cluster API server is unreachable
+   - RBAC denies reading gateways in namespace 'gateways'
+🔧 How to fix:
+   - Verify cluster connectivity and RBAC: kubectl auth can-i get gateways -n gateways
+EOF
+)
+  assert_equal "$output" "$expected"
 }
 
 @test "service_to_service: fails when another scope owns the stable name" {
@@ -147,11 +225,22 @@ mock_tracing() {
   run bash -c 'source "$SCRIPT"'
 
   [ "$status" -eq 1 ]
-  assert_contains "$output" "❌ Service 'apps/checkout-api-production' already exists and is not this scope's stable service"
-  assert_contains "$output" "it belongs to scope_id=999"
-  assert_contains "$output" "💡 Possible causes:"
-  assert_contains "$output" "🔧 How to fix:"
-  assert_contains "$output" "   - Set a service_to_service.name_pattern that is unique in namespace 'apps'"
+  local expected
+  expected=$(cat <<'EOF'
+🔍 Validating gateways referenced by the HTTPRoute...
+✅ Gateway 'gateways/gateway-internal' exists
+✅ All gateways exist: gateways/gateway-internal
+🔍 Validating service-to-service routing for checkout-api-production.apps.svc.cluster.local...
+❌ Service 'apps/checkout-api-production' already exists and is not this scope's stable service
+💡 Possible causes:
+   - Another scope renders the same name (same application and scope slugs in this Kubernetes namespace); it belongs to scope_id=999
+   - A Service with this name was created outside nullplatform
+🔧 How to fix:
+   - Set a service_to_service.name_pattern that is unique in namespace 'apps'
+   - Or rename or delete the existing Service: kubectl get service checkout-api-production -n apps --show-labels
+EOF
+)
+  assert_equal "$output" "$expected"
 }
 
 @test "service_to_service: fails when a Service created outside nullplatform has the stable name" {
@@ -160,8 +249,22 @@ mock_tracing() {
   run bash -c 'source "$SCRIPT"'
 
   [ "$status" -eq 1 ]
-  assert_contains "$output" "❌ Service 'apps/checkout-api-production' already exists and is not this scope's stable service"
-  [[ "$output" != *"it belongs to scope_id"* ]] || false
+  local expected
+  expected=$(cat <<'EOF'
+🔍 Validating gateways referenced by the HTTPRoute...
+✅ Gateway 'gateways/gateway-internal' exists
+✅ All gateways exist: gateways/gateway-internal
+🔍 Validating service-to-service routing for checkout-api-production.apps.svc.cluster.local...
+❌ Service 'apps/checkout-api-production' already exists and is not this scope's stable service
+💡 Possible causes:
+   - Another scope renders the same name (same application and scope slugs in this Kubernetes namespace)
+   - A Service with this name was created outside nullplatform
+🔧 How to fix:
+   - Set a service_to_service.name_pattern that is unique in namespace 'apps'
+   - Or rename or delete the existing Service: kubectl get service checkout-api-production -n apps --show-labels
+EOF
+)
+  assert_equal "$output" "$expected"
 }
 
 @test "service_to_service: fails when the stable name cannot be checked" {
@@ -170,7 +273,21 @@ mock_tracing() {
   run bash -c 'source "$SCRIPT"'
 
   [ "$status" -eq 1 ]
-  assert_contains "$output" "❌ Could not check service 'apps/checkout-api-production'"
+  local expected
+  expected=$(cat <<'EOF'
+🔍 Validating gateways referenced by the HTTPRoute...
+✅ Gateway 'gateways/gateway-internal' exists
+✅ All gateways exist: gateways/gateway-internal
+🔍 Validating service-to-service routing for checkout-api-production.apps.svc.cluster.local...
+❌ Could not check service 'apps/checkout-api-production': Error from server (Forbidden): services "checkout-api-production" is forbidden
+💡 Possible causes:
+   - The cluster API server is unreachable
+   - RBAC denies reading services in namespace 'apps'
+🔧 How to fix:
+   - Verify cluster connectivity and RBAC: kubectl auth can-i get services -n apps
+EOF
+)
+  assert_equal "$output" "$expected"
 }
 
 @test "service_to_service: traces its own validation step" {
@@ -179,12 +296,30 @@ mock_tracing() {
   run bash -c 'source "$SCRIPT"'
 
   [ "$status" -eq 0 ]
-  assert_contains "$(cat "$TRACE_LOG")" 'np_scope_step_end 0
+  local expected
+  expected=$(cat <<'EOF'
+🔍 Validating gateways referenced by the HTTPRoute...
+✅ Gateway 'gateways/gateway-internal' exists
+✅ All gateways exist: gateways/gateway-internal
+🔍 Validating service-to-service routing for checkout-api-production.apps.svc.cluster.local...
+✅ Service-to-service routing ready: checkout-api-production.apps.svc.cluster.local through gateways/gateway-internal
+EOF
+)
+  assert_equal "$output" "$expected"
+  expected=$(cat <<'EOF'
+np_scope_step_begin validate-gateways --title Validate gateways for private scope
+np_scope_input gateways [{"name":"gateway-internal","namespace":"gateways"}]
+np_scope_consumes k8s-gateway:gateways/gateway-internal
+np_scope_explain --title Validate gateways for private scope --what All gateways exist: gateways/gateway-internal
+np_scope_step_end 0
 np_scope_step_begin validate-service-to-service --title Validate service-to-service routing
 np_scope_input service_to_service {"mode":"shared","gateway":"gateways/gateway-internal","ports":[8080,8081],"hostnames":["checkout-api-production.apps.svc.cluster.local"]}
 np_scope_consumes k8s-gateway:gateways/gateway-internal
 np_scope_explain --title Validate service-to-service routing --what checkout-api-production.apps.svc.cluster.local routes through gateways/gateway-internal
-np_scope_step_end 0'
+np_scope_step_end 0
+EOF
+)
+  assert_equal "$(cat "$TRACE_LOG")" "$expected"
 }
 
 @test "service_to_service: fails the trace step with the missing listeners" {
@@ -194,9 +329,36 @@ np_scope_step_end 0'
   run bash -c 'source "$SCRIPT"'
 
   [ "$status" -eq 1 ]
-  assert_contains "$(cat "$TRACE_LOG")" 'np_scope_output missing_listeners ["in-cluster-8080","in-cluster-8081"]'
-  assert_contains "$(cat "$TRACE_LOG")" "np_scope_failure ListenerNotFound
-np_scope_step_end 1 Gateway gateways/gateway-internal has no listener: in-cluster-8080 in-cluster-8081"
+  local expected
+  expected=$(cat <<'EOF'
+🔍 Validating gateways referenced by the HTTPRoute...
+✅ Gateway 'gateways/gateway-internal' exists
+✅ All gateways exist: gateways/gateway-internal
+🔍 Validating service-to-service routing for checkout-api-production.apps.svc.cluster.local...
+❌ Gateway 'gateways/gateway-internal' has no listener for the scope's HTTP/gRPC ports: in-cluster-8080 in-cluster-8081
+💡 Possible causes:
+   - Clients call the stable name on the ports the application serves, and the gateway only listens on its configured in-cluster ports
+🔧 How to fix:
+   - Add the ports to gateway.inCluster.ports (base chart) or gateway_in_cluster_ports (base tofu module)
+   - Or serve on a port the gateway already listens on: kubectl get gateway gateway-internal -n gateways -o jsonpath='{.spec.listeners[*].name}'
+EOF
+)
+  assert_equal "$output" "$expected"
+  expected=$(cat <<'EOF'
+np_scope_step_begin validate-gateways --title Validate gateways for private scope
+np_scope_input gateways [{"name":"gateway-internal","namespace":"gateways"}]
+np_scope_consumes k8s-gateway:gateways/gateway-internal
+np_scope_explain --title Validate gateways for private scope --what All gateways exist: gateways/gateway-internal
+np_scope_step_end 0
+np_scope_step_begin validate-service-to-service --title Validate service-to-service routing
+np_scope_input service_to_service {"mode":"shared","gateway":"gateways/gateway-internal","ports":[8080,8081],"hostnames":["checkout-api-production.apps.svc.cluster.local"]}
+np_scope_consumes k8s-gateway:gateways/gateway-internal
+np_scope_output missing_listeners ["in-cluster-8080","in-cluster-8081"]
+np_scope_failure ListenerNotFound
+np_scope_step_end 1 Gateway gateways/gateway-internal has no listener: in-cluster-8080 in-cluster-8081
+EOF
+)
+  assert_equal "$(cat "$TRACE_LOG")" "$expected"
 }
 
 @test "service_to_service: fails the trace step on a name collision" {
@@ -206,6 +368,34 @@ np_scope_step_end 1 Gateway gateways/gateway-internal has no listener: in-cluste
   run bash -c 'source "$SCRIPT"'
 
   [ "$status" -eq 1 ]
-  assert_contains "$(cat "$TRACE_LOG")" "np_scope_failure StableServiceNameTaken
-np_scope_step_end 1 Service apps/checkout-api-production already exists"
+  local expected
+  expected=$(cat <<'EOF'
+🔍 Validating gateways referenced by the HTTPRoute...
+✅ Gateway 'gateways/gateway-internal' exists
+✅ All gateways exist: gateways/gateway-internal
+🔍 Validating service-to-service routing for checkout-api-production.apps.svc.cluster.local...
+❌ Service 'apps/checkout-api-production' already exists and is not this scope's stable service
+💡 Possible causes:
+   - Another scope renders the same name (same application and scope slugs in this Kubernetes namespace); it belongs to scope_id=999
+   - A Service with this name was created outside nullplatform
+🔧 How to fix:
+   - Set a service_to_service.name_pattern that is unique in namespace 'apps'
+   - Or rename or delete the existing Service: kubectl get service checkout-api-production -n apps --show-labels
+EOF
+)
+  assert_equal "$output" "$expected"
+  expected=$(cat <<'EOF'
+np_scope_step_begin validate-gateways --title Validate gateways for private scope
+np_scope_input gateways [{"name":"gateway-internal","namespace":"gateways"}]
+np_scope_consumes k8s-gateway:gateways/gateway-internal
+np_scope_explain --title Validate gateways for private scope --what All gateways exist: gateways/gateway-internal
+np_scope_step_end 0
+np_scope_step_begin validate-service-to-service --title Validate service-to-service routing
+np_scope_input service_to_service {"mode":"shared","gateway":"gateways/gateway-internal","ports":[8080,8081],"hostnames":["checkout-api-production.apps.svc.cluster.local"]}
+np_scope_consumes k8s-gateway:gateways/gateway-internal
+np_scope_failure StableServiceNameTaken
+np_scope_step_end 1 Service apps/checkout-api-production already exists
+EOF
+)
+  assert_equal "$(cat "$TRACE_LOG")" "$expected"
 }

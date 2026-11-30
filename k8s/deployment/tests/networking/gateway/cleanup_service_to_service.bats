@@ -1,7 +1,4 @@
 #!/usr/bin/env bats
-# =============================================================================
-# Unit tests for deployment/networking/gateway/cleanup_service_to_service
-# =============================================================================
 
 setup() {
   export PROJECT_ROOT="$(cd "$BATS_TEST_DIRNAME/../../../../.." && pwd)"
@@ -73,7 +70,7 @@ mock_tracing() {
   run bash -c 'source "$SCRIPT"'
 
   [ "$status" -eq 0 ]
-  [[ "$(cat "$KUBECTL_LOG")" != *"delete"* ]] || false
+  assert_equal "$(cat "$KUBECTL_LOG")" 'get service,httproute -n apps -l nullplatform.io/stable-service=true,scope_id=123 -o jsonpath={range .items[*]}{.kind}/{.metadata.name}{"\n"}{end}'
 }
 
 @test "cleanup_service_to_service: deletes every object once the feature is disabled" {
@@ -83,8 +80,20 @@ mock_tracing() {
   run bash -c 'source "$SCRIPT"'
 
   [ "$status" -eq 0 ]
-  assert_contains "$(cat "$KUBECTL_LOG")" "delete service/checkout-api-production httproute/checkout-api-production-http-8080 -n apps --ignore-not-found"
-  assert_contains "$output" "✅ Removed stale service-to-service objects: service/checkout-api-production httproute/checkout-api-production-http-8080"
+  local expected
+  expected=$(cat <<'EOF'
+get service,httproute -n apps -l nullplatform.io/stable-service=true,scope_id=123 -o jsonpath={range .items[*]}{.kind}/{.metadata.name}{"\n"}{end}
+delete service/checkout-api-production httproute/checkout-api-production-http-8080 -n apps --ignore-not-found
+EOF
+)
+  assert_equal "$(cat "$KUBECTL_LOG")" "$expected"
+  expected=$(cat <<'EOF'
+⚠️  Service-to-service is off for this scope, but it still has: service/checkout-api-production httproute/checkout-api-production-http-8080
+📝 Removing service-to-service objects this scope no longer renders: service/checkout-api-production httproute/checkout-api-production-http-8080
+✅ Removed stale service-to-service objects: service/checkout-api-production httproute/checkout-api-production-http-8080
+EOF
+)
+  assert_equal "$output" "$expected"
 }
 
 @test "cleanup_service_to_service: deletes only the route of a removed port" {
@@ -93,7 +102,19 @@ mock_tracing() {
   run bash -c 'source "$SCRIPT"'
 
   [ "$status" -eq 0 ]
-  assert_contains "$(cat "$KUBECTL_LOG")" "delete httproute/checkout-api-production-http-9000 -n apps --ignore-not-found"
+  local expected
+  expected=$(cat <<'EOF'
+📝 Removing service-to-service objects this scope no longer renders: httproute/checkout-api-production-http-9000
+✅ Removed stale service-to-service objects: httproute/checkout-api-production-http-9000
+EOF
+)
+  assert_equal "$output" "$expected"
+  expected=$(cat <<'EOF'
+get service,httproute -n apps -l nullplatform.io/stable-service=true,scope_id=123 -o jsonpath={range .items[*]}{.kind}/{.metadata.name}{"\n"}{end}
+delete httproute/checkout-api-production-http-9000 -n apps --ignore-not-found
+EOF
+)
+  assert_equal "$(cat "$KUBECTL_LOG")" "$expected"
 }
 
 @test "cleanup_service_to_service: keeps the grpc route of a GRPC port and deletes its old http route" {
@@ -103,8 +124,19 @@ mock_tracing() {
   run bash -c 'source "$SCRIPT"'
 
   [ "$status" -eq 0 ]
-  assert_contains "$(cat "$KUBECTL_LOG")" "delete httproute/checkout-api-production-http-9090 -n apps --ignore-not-found"
-  [[ "$(cat "$KUBECTL_LOG")" != *"grpc-9090 "* ]] || false
+  local expected
+  expected=$(cat <<'EOF'
+📝 Removing service-to-service objects this scope no longer renders: httproute/checkout-api-production-http-9090
+✅ Removed stale service-to-service objects: httproute/checkout-api-production-http-9090
+EOF
+)
+  assert_equal "$output" "$expected"
+  expected=$(cat <<'EOF'
+get service,httproute -n apps -l nullplatform.io/stable-service=true,scope_id=123 -o jsonpath={range .items[*]}{.kind}/{.metadata.name}{"\n"}{end}
+delete httproute/checkout-api-production-http-9090 -n apps --ignore-not-found
+EOF
+)
+  assert_equal "$(cat "$KUBECTL_LOG")" "$expected"
 }
 
 @test "cleanup_service_to_service: a failed listing only warns" {
@@ -113,7 +145,12 @@ mock_tracing() {
   run bash -c 'source "$SCRIPT"'
 
   [ "$status" -eq 0 ]
-  assert_contains "$output" "⚠️  Could not list the scope's service-to-service objects, skipping their cleanup"
+  local expected
+  expected=$(cat <<'EOF'
+⚠️  Could not list the scope's service-to-service objects, skipping their cleanup: Error from server (Forbidden): httproutes is forbidden
+EOF
+)
+  assert_equal "$output" "$expected"
 }
 
 @test "cleanup_service_to_service: a failed delete fails the deployment with hints" {
@@ -123,9 +160,19 @@ mock_tracing() {
   run bash -c 'source "$SCRIPT"'
 
   [ "$status" -eq 1 ]
-  assert_contains "$output" "❌ Could not remove the stale service-to-service objects"
-  assert_contains "$output" "💡 Possible causes:"
-  assert_contains "$output" "🔧 How to fix:"
+  local expected
+  expected=$(cat <<'EOF'
+📝 Removing service-to-service objects this scope no longer renders: httproute/checkout-api-production-http-9000
+❌ Could not remove the stale service-to-service objects: Error from server (Forbidden): cannot delete
+💡 Possible causes:
+   - The cluster API server is unreachable
+   - RBAC denies deleting services or httproutes in namespace 'apps'
+🔧 How to fix:
+   - Verify RBAC: kubectl auth can-i delete httproutes -n apps
+   - Delete them by hand: kubectl delete httproute/checkout-api-production-http-9000 -n apps
+EOF
+)
+  assert_equal "$output" "$expected"
 }
 
 @test "cleanup_service_to_service: traces the removal in its own step" {
@@ -135,6 +182,13 @@ mock_tracing() {
   run bash -c 'source "$SCRIPT"'
 
   [ "$status" -eq 0 ]
+  local expected
+  expected=$(cat <<'EOF'
+📝 Removing service-to-service objects this scope no longer renders: httproute/checkout-api-production-http-9000
+✅ Removed stale service-to-service objects: httproute/checkout-api-production-http-9000
+EOF
+)
+  assert_equal "$output" "$expected"
   assert_equal "$(cat "$TRACE_LOG")" 'np_scope_step_begin remove-stale-service-to-service --title Remove stale service-to-service objects
 np_scope_k8s_deleted apps httproute.gateway.networking.k8s.io "checkout-api-production-http-9000" deleted
 np_scope_step_end 0'
@@ -156,7 +210,19 @@ np_scope_step_end 0'
   run bash -c 'source "$SCRIPT"'
 
   [ "$status" -eq 0 ]
-  assert_contains "$(cat "$KUBECTL_LOG")" "delete service/checkout-api-production httproute/checkout-api-production-http-8080 -n apps --ignore-not-found"
+  local expected
+  expected=$(cat <<'EOF'
+📝 Removing service-to-service objects this scope no longer renders: service/checkout-api-production httproute/checkout-api-production-http-8080
+✅ Removed stale service-to-service objects: service/checkout-api-production httproute/checkout-api-production-http-8080
+EOF
+)
+  assert_equal "$output" "$expected"
+  expected=$(cat <<'EOF'
+get service,httproute -n apps -l nullplatform.io/stable-service=true,scope_id=123 -o jsonpath={range .items[*]}{.kind}/{.metadata.name}{"\n"}{end}
+delete service/checkout-api-production httproute/checkout-api-production-http-8080 -n apps --ignore-not-found
+EOF
+)
+  assert_equal "$(cat "$KUBECTL_LOG")" "$expected"
 }
 
 @test "cleanup_service_to_service: the delete workflow runs it in remove-all mode" {
@@ -174,9 +240,14 @@ np_scope_step_end 0'
   run bash -c 'source "$SCRIPT"'
 
   [ "$status" -eq 0 ]
-  [[ "$(cat "$KUBECTL_LOG")" != *"delete"* ]] || false
-  assert_contains "$output" "⚠️  Service-to-service is off for this scope, but it still has: service/checkout-api-production httproute/checkout-api-production-http-8080"
-  assert_contains "$output" "📋 Keeping service/checkout-api-production httproute/checkout-api-production-http-8080 until finalize or rollback"
+  assert_equal "$(cat "$KUBECTL_LOG")" 'get service,httproute -n apps -l nullplatform.io/stable-service=true,scope_id=123 -o jsonpath={range .items[*]}{.kind}/{.metadata.name}{"\n"}{end}'
+  local expected
+  expected=$(cat <<'EOF'
+⚠️  Service-to-service is off for this scope, but it still has: service/checkout-api-production httproute/checkout-api-production-http-8080
+📋 Keeping service/checkout-api-production httproute/checkout-api-production-http-8080 until finalize or rollback, the previous deployment still serves through them
+EOF
+)
+  assert_equal "$output" "$expected"
 }
 
 @test "cleanup_service_to_service: keeps the route of a removed port while blue still serves" {
@@ -186,6 +257,6 @@ np_scope_step_end 0'
   run bash -c 'source "$SCRIPT"'
 
   [ "$status" -eq 0 ]
-  [[ "$(cat "$KUBECTL_LOG")" != *"delete"* ]] || false
-  [[ "$output" != *"is off"* ]] || false
+  assert_equal "$(cat "$KUBECTL_LOG")" 'get service,httproute -n apps -l nullplatform.io/stable-service=true,scope_id=123 -o jsonpath={range .items[*]}{.kind}/{.metadata.name}{"\n"}{end}'
+  assert_equal "$output" '📋 Keeping httproute/checkout-api-production-http-9000 until finalize or rollback, the previous deployment still serves through them'
 }

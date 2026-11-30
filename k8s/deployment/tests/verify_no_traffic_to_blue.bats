@@ -1,7 +1,4 @@
 #!/usr/bin/env bats
-# =============================================================================
-# Unit tests for deployment/verify_no_traffic_to_blue
-# =============================================================================
 
 setup() {
   export PROJECT_ROOT="$(cd "$BATS_TEST_DIRNAME/../../.." && pwd)"
@@ -48,8 +45,18 @@ JSON
   run bash "$SCRIPT"
 
   [ "$status" -eq 1 ]
-  assert_contains "$output" "❌ Routes still send traffic to the previous deployment 1, which finalize would delete:"
-  assert_contains "$output" "   - app-scope-http-8081 → d-123-1-http-8081 (weight 50)"
+  local expected
+  expected=$(cat <<'EOF'
+❌ Routes still send traffic to the previous deployment 1, which finalize would delete:
+   - app-scope-http-8081 → d-123-1-http-8081 (weight 50)
+💡 Possible causes:
+   - This finalize rendered the routes without some of them (e.g. service-to-service resolved off), so they were not moved to the new deployment
+🔧 How to fix:
+   • Check the scope's configuration and run finalize again
+   • Inspect them: kubectl get httproute -n apps -l scope_id=123 -o yaml
+EOF
+)
+  assert_equal "$output" "$expected"
 }
 
 @test "verify_no_traffic_to_blue: does nothing for Ingress scopes" {
@@ -68,7 +75,7 @@ JSON
   run bash "$SCRIPT"
 
   [ "$status" -eq 0 ]
-  assert_contains "$output" "Could not check which routes still send traffic to deployment 1"
+  assert_equal "$output" '⚠️  Could not check which routes still send traffic to deployment 1, continuing: Forbidden'
 }
 
 @test "verify_no_traffic_to_blue: finalize runs it right before deleting the previous deployment" {
