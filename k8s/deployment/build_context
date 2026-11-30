@@ -533,7 +533,7 @@ resolve_service_to_service_ports() {
     log error "💡 Possible causes:"
     log error "   - ARO scopes receive traffic through OpenShift Routes, not an Istio gateway, so there is no gateway to route in-cluster calls through"
     log error "🔧 How to fix:"
-    log error "   • Disable networking.service_to_service.enabled for this scope"
+    log error "   • Disable gateway.service_to_service.enabled in the container-orchestration provider"
     log error ""
     return 1
   fi
@@ -547,7 +547,7 @@ resolve_service_to_service_ports() {
       log error "   - The scope is exposed through a load balancer Ingress (e.g. ALB), which has no Gateway API HTTPRoute to share its traffic split with"
       log error "🔧 How to fix:"
       log error "   • Use the istio HTTPRoute ingress templates (INITIAL_INGRESS_PATH and BLUE_GREEN_INGRESS_PATH under deployment/templates/istio)"
-      log error "   • Or disable networking.service_to_service.enabled for this scope"
+      log error "   • Or disable gateway.service_to_service.enabled in the container-orchestration provider"
       log error ""
       return 1
     fi
@@ -572,7 +572,7 @@ resolve_service_to_service_ports() {
     log error "   - 443 and Istio's own ports (15000-15090) cannot be in-cluster gateway listeners"
     log error "🔧 How to fix:"
     log error "   • Serve on another main_http_port or additional port"
-    log error "   • Or disable networking.service_to_service.enabled for this scope"
+    log error "   • Or disable gateway.service_to_service.enabled in the container-orchestration provider"
     log error ""
     return 1
   fi
