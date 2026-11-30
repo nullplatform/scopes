@@ -231,6 +231,6 @@ EOF2
   run bash -c "source '$BATS_TEST_DIRNAME/../../utils/diagnose_utils' && source '$BATS_TEST_DIRNAME/../../service/service_selector_match'"
 
   [ "$status" -eq 0 ]
-  [[ "$output" != *"checkout-api-production"* ]] || false
+  assert_equal "$output" $'\e[0;32m✓\e[0m Service my-svc: Selector matches 1 pod(s)'
   assert_equal "$(jq -r '.status' "$SCRIPT_OUTPUT_FILE")" "success"
 }

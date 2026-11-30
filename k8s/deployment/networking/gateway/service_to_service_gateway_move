@@ -1,14 +1,6 @@
 #!/bin/bash
 
-# Moves the stable name between gateways without dropping calls (docs/service-to-service.md).
-# Before the render, service_to_service_previous_gateway keeps the internal routes on the gateway
-# they are live on and the ExternalName pointing at it. After the apply,
-# service_to_service_finish_gateway_move waits for the new gateway to accept the routes, then
-# switches the ExternalName. The old parent is dropped by the next render that no longer keeps it.
-# While the move is pending, a rollback renders the live gateway only (SERVICE_TO_SERVICE_ROLLBACK).
-
-# Adds service_to_service.previous_parents (per port) and, while the move is pending,
-# service_to_service.external_name and previous_hostnames to CONTEXT.
+# Moves the stable name between gateways without dropping calls: see docs/service-to-service.md.
 service_to_service_previous_gateway() {
   local namespace stable_service scope_id service_json routes
 
@@ -48,8 +40,7 @@ service_to_service_previous_gateway() {
       else . end
     | if $moving then
         .service_to_service.external_name = $live_host
-        # The hostnames before the move: kept on the Service while it is pending, read from the
-        # live main route the first time (it still has them, the render has not been applied).
+        # Read from the live main route the first time: the render has not been applied yet.
         | .service_to_service.previous_hostnames = (
             (($service // {}).metadata.annotations["nullplatform.io/previous-hostnames"] // "") as $saved
             | if $saved != "" then ($saved | fromjson)
@@ -77,9 +68,7 @@ service_to_service_previous_gateway() {
   fi
 }
 
-# Points the stable Service at the new gateway once every internal route is accepted there.
-# Leaves SERVICE_TO_SERVICE_MOVE_PENDING_GATEWAY (namespace/name) set while the move is pending,
-# so the verification does not fail on a gateway that does not serve the name yet.
+# Leaves SERVICE_TO_SERVICE_MOVE_PENDING_GATEWAY set while pending, so verification tolerates the new gateway.
 service_to_service_finish_gateway_move() {
   local namespace stable_service target live_host gateway_name gateway_namespace route status_json
   local timeout="${SERVICE_TO_SERVICE_MOVE_TIMEOUT_SECONDS:-120}" elapsed patch_output rejected attached
@@ -108,7 +97,6 @@ service_to_service_finish_gateway_move() {
     | .service_to_service.ports[] | . as $port
     | "\($svc)-\(if any($grpc[]; . == $port) then "grpc" else "http" end)-\($port)"')
 
-  # A rollback renders the live gateway only: nothing to wait for.
   attached=false
   for route in "${routes[@]}"; do
     kubectl get httproute "$route" -n "$namespace" -o json 2>/dev/null | jq -e --arg name "$gateway_name" --arg ns "$gateway_namespace" --arg route_ns "$namespace" '

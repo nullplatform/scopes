@@ -1,8 +1,5 @@
 #!/bin/bash
 
-# Before finalize deletes the previous deployment, fails if any HTTPRoute of the scope
-# (the main one or a service-to-service one) still sends it traffic.
-
 verify_no_traffic_to_blue() {
   local blue_id services routes offending
 
