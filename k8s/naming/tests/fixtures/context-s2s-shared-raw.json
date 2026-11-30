@@ -104,16 +104,16 @@
       "balancer": {
         "public_name": "alb-public",
         "private_name": "alb-private"
+      },
+      "gateway": {
+        "service_to_service": {
+          "enabled": true
+        }
       }
     },
     "scope-configurations": {
       "deployment": {
         "pod_disruption_budget_enabled": true
-      },
-      "networking": {
-        "service_to_service": {
-          "enabled": true
-        }
       }
     }
   }

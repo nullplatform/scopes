@@ -151,10 +151,17 @@ validate_service_to_service() {
     if [ "$owner" != "$scope_id" ] || [ "$managed" != "true" ]; then
       log error "❌ Service '$namespace/$stable' already exists and is not this scope's stable service"
       log error "💡 Possible causes:"
-      log error "   - Another scope renders the same name (same application and scope slugs in this Kubernetes namespace)${owner:+; it belongs to scope_id=$owner}"
-      log error "   - A Service with this name was created outside nullplatform"
-      log error "🔧 How to fix:"
-      log error "   - Set a service_to_service.name_pattern that is unique in namespace '$namespace'"
+      if [ -n "$(echo "$CONTEXT" | jq -r '.scope.capabilities.service_to_service_name // ""')" ]; then
+        log error "   - The scope's In-cluster name '$stable' is already taken in this Kubernetes namespace${owner:+, by scope_id=$owner}"
+        log error "   - A Service with this name was created outside nullplatform"
+        log error "🔧 How to fix:"
+        log error "   - Choose another In-cluster name in the scope's ADVANCED settings, or clear it to use the default"
+      else
+        log error "   - Another scope renders the same name (same application and scope slugs in this Kubernetes namespace)${owner:+; it belongs to scope_id=$owner}"
+        log error "   - A Service with this name was created outside nullplatform"
+        log error "🔧 How to fix:"
+        log error "   - Set an In-cluster name in the scope's ADVANCED settings, or a gateway.service_to_service.name_pattern unique in namespace '$namespace'"
+      fi
       log error "   - Or rename or delete the existing Service: kubectl get service $stable -n $namespace --show-labels"
       fail_gateway_validation StableServiceNameTaken "Service $namespace/$stable already exists"
     fi

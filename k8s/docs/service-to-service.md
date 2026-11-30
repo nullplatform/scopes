@@ -46,20 +46,20 @@ The bare `<svc>` is not a hostname in either mode, so clients in the same namesp
 
 ## Configuration
 
-`scope-configurations` provider, `networking.service_to_service.*`; falls back to `gateway.service_to_service.*` in the container-orchestration provider. That fallback needs a providers-api whose container-orchestration specifications declare `gateway.service_to_service` (CLIEN-1247); until then the API drops it, so use the scope-configurations provider or the env vars.
+Only the container-orchestration provider, `gateway.service_to_service.*`; env vars and scope-configurations are ignored. The providers-api must declare `gateway.service_to_service` in the container-orchestration specification (CLIEN-1247) or it drops the key.
 
-To enable it per account, namespace or dimension, set **Networking → Service-to-service → Enabled** (and **Mode**) in a scope-configurations provider. Its schema is `k8s/specs/scope-configuration.json.tpl` (see [the k8s README](../README.md#the-scope-configurations-schema)). Cluster-wide, set `SERVICE_TO_SERVICE_ENABLED` on the agent instead. When the org has scope-configurations providers of other scope types, set `SCOPE_CONFIGURATION_SLUG` so the scope reads its own (see [the k8s README](../README.md#choosing-the-scope-configurations-provider)).
-
-| Property | Env var | Default |
-|---|---|---|
-| `enabled` (`"true"`/`"false"` like the other on/off keys; a JSON boolean also works via API) | `SERVICE_TO_SERVICE_ENABLED` | `false` |
-| `mode` | `SERVICE_TO_SERVICE_MODE` | `shared` |
-| `gateway_name` | - | `shared`: the private gateway name; `dedicated`: `gateway-in-cluster` |
-| `listener_prefix` | - | `in-cluster-` |
-| `cluster_domain` | - | `cluster.local` |
-| `name_pattern` | - | `{.application.slug}-{.scope.slug}` |
+| Property | Default |
+|---|---|
+| `enabled` (`"true"`/`"false"` or a JSON boolean) | `false` |
+| `mode` | `shared` |
+| `gateway_name` | `shared`: the private gateway name; `dedicated`: `gateway-in-cluster` |
+| `listener_prefix` | `in-cluster-` |
+| `cluster_domain` | `cluster.local` |
+| `name_pattern` | `{.application.slug}-{.scope.slug}` |
 
 The gateway namespace is the scope's `gateway_namespace`. `name_pattern` uses the [resource naming](resource-naming.md) engine with a 63-character budget and no id appended; once created, the name is kept even if the pattern changes.
+
+The scope form's **ADVANCED → In-cluster name** (`service_to_service_name`) overrides both; changing it renames the objects (the old ones go at finalize) and the deploy fails if another Service has that name.
 
 ## Failures
 
