@@ -677,16 +677,18 @@ recording_aws() {
   assert_contains "$(grep "iam create-role" "$AWS_LOG")" "--path /nullplatform/custom-scopes/ "
 }
 
-@test "create_role: the role is created under IAM.PATH" {
+@test "create_role: the role is created under IAM.PATH in irsa and pod_identity modes" {
   recording_aws
-  for role_path in /nullplatform/apps/ /; do
-    : > "$AWS_LOG"
-    export IAM="$(jq -nc --arg path "$role_path" '{ENABLED: "true", PREFIX: "test-prefix", MODE: "pod_identity", PATH: $path, ROLE: {POLICIES: []}}')"
+  for mode in irsa pod_identity; do
+    for role_path in /nullplatform/apps/ / "/$(printf 'a%.0s' $(seq 510))/"; do
+      : > "$AWS_LOG"
+      export IAM="$(jq -nc --arg mode "$mode" --arg path "$role_path" '{ENABLED: "true", PREFIX: "test-prefix", MODE: $mode, PATH: $path, ROLE: {POLICIES: []}}')"
 
-    run bash -c 'source "$SCRIPT"'
+      run bash -c 'source "$SCRIPT"'
 
-    assert_equal "$status" "0"
-    assert_contains "$(grep "iam create-role" "$AWS_LOG")" "--path $role_path "
+      assert_equal "$status" "0"
+      assert_contains "$(grep "iam create-role" "$AWS_LOG")" "--path $role_path "
+    done
   done
 }
 
