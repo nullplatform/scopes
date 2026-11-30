@@ -30,6 +30,7 @@ resolve_service_to_service() {
     shared)
       if [ "$SCOPE_VISIBILITY" = "public" ]; then
         gateway_default=$(get_config_value \
+          --provider '.providers["scope-configurations"].networking.gateway_private_name' \
           --provider '.providers["container-orchestration"].gateway.private_name' \
           --default "${PRIVATE_GATEWAY_NAME:-gateway-internal}"
         )
