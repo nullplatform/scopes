@@ -209,6 +209,9 @@ spec:
     scope: {{ .root.scope.slug }}
     scope_id: "{{ .root.scope.id }}"
     nullplatform.io/stable-service: "true"
+{{- if index .root.scope.capabilities "service_to_service_name" }}
+    nullplatform.io/stable-service-custom: "true"
+{{- end }}
 {{- $global := index .root.k8s_modifiers "global" }}
 {{- if $global }}
   {{- $labels := index $global "labels" }}

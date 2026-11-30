@@ -133,3 +133,14 @@ d-123456-789012-http-8081"
 		[ "$status" -eq 0 ]
 	done
 }
+
+@test "golden: service-to-service with a custom in-cluster name renders it and marks its objects" {
+	GOLDEN_CONTEXT_PATCH='.scope.capabilities.service_to_service_name = "checkout" | .names.stable_service = "checkout"
+		| .service_to_service.hostnames |= map(sub("^checkout-api-production"; "checkout"))' \
+		"$PROJECT_ROOT/k8s/naming/tests/render_golden.sh" \
+		"$PROJECT_ROOT/k8s/naming/tests/fixtures/context-s2s-shared-raw.json" "$RENDER_DIR"
+	for f in k8s-istio-initial-httproute.yaml k8s-istio-blue-green-httproute.yaml; do
+		run diff "$PROJECT_ROOT/k8s/naming/tests/goldens/s2s-custom/$f" "$RENDER_DIR/$f"
+		[ "$status" -eq 0 ]
+	done
+}
