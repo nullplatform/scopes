@@ -1,8 +1,6 @@
 #!/bin/bash
 
-# The np CLI puts one scope-configurations provider, of any scope type, at the top of
-# .providers["scope-configurations"] and each spec's own under its slug. With
-# SCOPE_CONFIGURATION_SLUG set, this scope's spec replaces the top level, once per CONTEXT.
+# The CLI's top-level provider can belong to another scope type; this spec's own is under its slug.
 np_select_scope_configuration() {
   local slug="${SCOPE_CONFIGURATION_SLUG:-}" state
   [ -n "$slug" ] && [ -n "${CONTEXT:-}" ] || return 0

@@ -20,7 +20,14 @@ setup() {
 	kubectl() { echo "$*" >> "$KUBECTL_LOG"; echo ""; }
 	names="$(np_naming_resolve)"
 	assert_equal "$(jq -r 'has("stable_service")' <<< "$names")" "false"
-	[[ "$(cat "$KUBECTL_LOG")" != *"stable-service"* ]] || false
+	local expected
+	expected=$(cat <<'EOF'
+get ingress -n nullplatform -l scope_id=123456 -o jsonpath={.items[*].metadata.name}
+get httproute -n nullplatform -l scope_id=123456 -o jsonpath={.items[*].metadata.name}
+get ingress -n nullplatform -l scope_id=123456 -o jsonpath={.items[*].metadata.name}
+EOF
+)
+	assert_equal "$(cat "$KUBECTL_LOG")" "$expected"
 }
 
 @test "stable_service: renders the pattern without appending an id" {
@@ -68,7 +75,15 @@ setup() {
 	}
 	names="$(np_naming_resolve 2>/dev/null)"
 	assert_equal "$(jq -r .stable_service <<< "$names")" "checkout-api-production"
-	assert_contains "$(cat "$KUBECTL_LOG")" "get service -n nullplatform -l nullplatform.io/stable-service=true,scope_id=123456"
+	local expected
+	expected=$(cat <<'EOF'
+get ingress -n nullplatform -l scope_id=123456 -o jsonpath={.items[*].metadata.name}
+get httproute -n nullplatform -l scope_id=123456 -o jsonpath={.items[*].metadata.name}
+get ingress -n nullplatform -l scope_id=123456 -o jsonpath={.items[*].metadata.name}
+get service -n nullplatform -l nullplatform.io/stable-service=true,scope_id=123456 -o jsonpath={.items[*].metadata.name}
+EOF
+)
+	assert_equal "$(cat "$KUBECTL_LOG")" "$expected"
 }
 
 @test "stable_service: fails loudly when the lookup fails, instead of computing a fresh name" {
@@ -78,7 +93,19 @@ setup() {
 	}
 	run np_naming_resolve
 	[ "$status" -eq 1 ]
-	assert_contains "$output" "❌ Could not check the cluster for the scope's existing stable service name"
+	local expected
+	expected=$(cat <<'EOF'
+❌ Could not check the cluster for the scope's existing stable service name
+
+💡 Possible causes:
+   - The cluster API server is unreachable
+   - RBAC denies reading service in namespace 'nullplatform'
+🔧 How to fix:
+   • Verify cluster connectivity and RBAC for service
+   • Retry once the API server is reachable
+EOF
+)
+	assert_equal "$output" "$expected"
 }
 
 @test "stable_service: an internal HTTPRoute is never taken for the scope's main HTTPRoute" {

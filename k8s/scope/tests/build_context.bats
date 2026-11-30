@@ -848,8 +848,18 @@ scope_runs_in() {
   run bash -c 'source "$SCRIPT"'
 
   [ "$status" -eq 1 ]
-  assert_contains "$output" "❌ service_to_service.mode must be shared or dedicated, got: 'mesh'"
-  assert_contains "$output" "🔧 How to fix:"
+  local expected
+  expected=$(cat <<'EOF'
+🔍 Validating namespace 'default-namespace' exists...
+   ✅ Namespace 'default-namespace' exists
+❌ service_to_service.mode must be shared or dedicated, got: 'mesh'
+
+🔧 How to fix:
+   • Set networking.service_to_service.mode in scope-configurations (or SERVICE_TO_SERVICE_MODE) to shared or dedicated
+   • Use the mode the cluster's in-cluster gateway was installed with (gateway.inCluster.mode in the base chart)
+EOF
+)
+  assert_equal "$output" "$expected"
 }
 
 @test "build_context: service-to-service enabled accepts a boolean or a string in scope-configurations" {
@@ -890,5 +900,15 @@ scope_runs_in() {
   run bash -c 'source "$SCRIPT"'
 
   [ "$status" -eq 1 ]
-  assert_contains "$output" "❌ service_to_service.enabled must be true or false, got: 'yes'"
+  local expected
+  expected=$(cat <<'EOF'
+🔍 Validating namespace 'default-namespace' exists...
+   ✅ Namespace 'default-namespace' exists
+❌ service_to_service.enabled must be true or false, got: 'yes'
+
+🔧 How to fix:
+   • Set networking.service_to_service.enabled in scope-configurations (or SERVICE_TO_SERVICE_ENABLED) to true or false
+EOF
+)
+  assert_equal "$output" "$expected"
 }
