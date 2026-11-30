@@ -6,7 +6,7 @@ setup() {
   log() { if [ "$1" = "error" ]; then echo "$2" >&2; else echo "$2"; fi; }
   export -f log
 
-  unset GATEWAY_TYPE INITIAL_INGRESS_PATH BLUE_GREEN_INGRESS_PATH SERVICE_TO_SERVICE_ENABLED SERVICE_TO_SERVICE_MODE
+  unset GATEWAY_TYPE INITIAL_INGRESS_PATH BLUE_GREEN_INGRESS_PATH
   eval "$(sed -n '/^NP_SERVICE_TO_SERVICE_RESERVED_PORTS=/p; /^resolve_service_to_service_ports()/,/^}/p' "$PROJECT_ROOT/k8s/deployment/build_context")"
 
   export MAIN_HTTP_PORT=8080
@@ -133,7 +133,6 @@ EOF
   export NP_OUTPUT_DIR="$(mktemp -d)"
   export SERVICE_ACTION="start-initial"
   export DNS_TYPE="external_dns"
-  export SERVICE_TO_SERVICE_ENABLED=true
   export INITIAL_INGRESS_PATH='$SERVICE_PATH/deployment/templates/initial-ingress.yaml.tpl'
   kubectl() { return 0; }
   export -f kubectl
@@ -142,7 +141,7 @@ EOF
       "capabilities": {"visibility": "private", "scaling_type": "fixed", "fixed_instances": 1, "protocol": "http"}},
     "namespace": {"slug": "ns"}, "application": {"slug": "app"},
     "deployment": {"id": "456", "status": "creating"},
-    "providers": {"container-orchestration": {"cluster": {"namespace": "apps"}}}
+    "providers": {"container-orchestration": {"cluster": {"namespace": "apps"}, "gateway": {"service_to_service": {"enabled": true}}}}
   }'
 
   run source "$PROJECT_ROOT/k8s/deployment/build_context"
@@ -187,7 +186,6 @@ EOF
   export NP_OUTPUT_DIR="$(mktemp -d)"
   export SERVICE_ACTION="start-initial"
   export DNS_TYPE="external_dns"
-  export SERVICE_TO_SERVICE_ENABLED=true
   kubectl() { return 0; }
   export -f kubectl
   export CONTEXT='{
@@ -196,7 +194,7 @@ EOF
         "main_http_port": 3000, "additional_ports": [{"port": 3001, "type": "HTTP"}, {"port": 3002, "type": "GRPC"}]}},
     "namespace": {"slug": "ns"}, "application": {"slug": "app"},
     "deployment": {"id": "456", "status": "creating"},
-    "providers": {"container-orchestration": {"cluster": {"namespace": "apps"}}}
+    "providers": {"container-orchestration": {"cluster": {"namespace": "apps"}, "gateway": {"service_to_service": {"enabled": true}}}}
   }'
 
   source "$PROJECT_ROOT/k8s/deployment/build_context" >/dev/null
