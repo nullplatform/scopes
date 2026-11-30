@@ -260,3 +260,37 @@ EOF
   assert_equal "$(cat "$KUBECTL_LOG")" 'get service,httproute -n apps -l nullplatform.io/stable-service=true,scope_id=123 -o jsonpath={range .items[*]}{.kind}/{.metadata.name}{"\n"}{end}'
   assert_equal "$output" '📋 Keeping httproute/checkout-api-production-http-9000 until finalize or rollback, the previous deployment still serves through them'
 }
+
+@test "cleanup_service_to_service: a renamed stable name deletes every object of the old name" {
+  export CONTEXT=$(echo "$CONTEXT" | jq '.names.stable_service = "checkout"')
+  export EXISTING_FIXTURE="Service/checkout HTTPRoute/checkout-http-8080 HTTPRoute/checkout-http-8081 Service/checkout-api-production HTTPRoute/checkout-api-production-http-8080 HTTPRoute/checkout-api-production-http-8081"
+
+  run bash -c 'source "$SCRIPT"'
+
+  [ "$status" -eq 0 ]
+  local expected
+  expected=$(cat <<'EOF'
+📝 Removing service-to-service objects this scope no longer renders: service/checkout-api-production httproute/checkout-api-production-http-8080 httproute/checkout-api-production-http-8081
+✅ Removed stale service-to-service objects: service/checkout-api-production httproute/checkout-api-production-http-8080 httproute/checkout-api-production-http-8081
+EOF
+)
+  assert_equal "$output" "$expected"
+  expected=$(cat <<'EOF'
+get service,httproute -n apps -l nullplatform.io/stable-service=true,scope_id=123 -o jsonpath={range .items[*]}{.kind}/{.metadata.name}{"\n"}{end}
+delete service/checkout-api-production httproute/checkout-api-production-http-8080 httproute/checkout-api-production-http-8081 -n apps --ignore-not-found
+EOF
+)
+  assert_equal "$(cat "$KUBECTL_LOG")" "$expected"
+}
+
+@test "cleanup_service_to_service: a renamed stable name keeps the old objects while blue still serves" {
+  export CONTEXT=$(echo "$CONTEXT" | jq '.names.stable_service = "checkout"')
+  export EXISTING_FIXTURE="Service/checkout HTTPRoute/checkout-http-8080 HTTPRoute/checkout-http-8081 Service/checkout-api-production HTTPRoute/checkout-api-production-http-8080 HTTPRoute/checkout-api-production-http-8081"
+  export SERVICE_TO_SERVICE_KEEP_PREVIOUS=true
+
+  run bash -c 'source "$SCRIPT"'
+
+  [ "$status" -eq 0 ]
+  assert_equal "$output" '📋 Keeping service/checkout-api-production httproute/checkout-api-production-http-8080 httproute/checkout-api-production-http-8081 until finalize or rollback, the previous deployment still serves through them'
+  assert_equal "$(cat "$KUBECTL_LOG")" 'get service,httproute -n apps -l nullplatform.io/stable-service=true,scope_id=123 -o jsonpath={range .items[*]}{.kind}/{.metadata.name}{"\n"}{end}'
+}

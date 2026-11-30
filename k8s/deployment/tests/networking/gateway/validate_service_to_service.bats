@@ -236,7 +236,7 @@ EOF
    - Another scope renders the same name (same application and scope slugs in this Kubernetes namespace); it belongs to scope_id=999
    - A Service with this name was created outside nullplatform
 🔧 How to fix:
-   - Set a service_to_service.name_pattern that is unique in namespace 'apps'
+   - Set an In-cluster name in the scope's ADVANCED settings, or a gateway.service_to_service.name_pattern unique in namespace 'apps'
    - Or rename or delete the existing Service: kubectl get service checkout-api-production -n apps --show-labels
 EOF
 )
@@ -260,7 +260,7 @@ EOF
    - Another scope renders the same name (same application and scope slugs in this Kubernetes namespace)
    - A Service with this name was created outside nullplatform
 🔧 How to fix:
-   - Set a service_to_service.name_pattern that is unique in namespace 'apps'
+   - Set an In-cluster name in the scope's ADVANCED settings, or a gateway.service_to_service.name_pattern unique in namespace 'apps'
    - Or rename or delete the existing Service: kubectl get service checkout-api-production -n apps --show-labels
 EOF
 )
@@ -379,7 +379,7 @@ EOF
    - Another scope renders the same name (same application and scope slugs in this Kubernetes namespace); it belongs to scope_id=999
    - A Service with this name was created outside nullplatform
 🔧 How to fix:
-   - Set a service_to_service.name_pattern that is unique in namespace 'apps'
+   - Set an In-cluster name in the scope's ADVANCED settings, or a gateway.service_to_service.name_pattern unique in namespace 'apps'
    - Or rename or delete the existing Service: kubectl get service checkout-api-production -n apps --show-labels
 EOF
 )
@@ -398,4 +398,29 @@ np_scope_step_end 1 Service apps/checkout-api-production already exists
 EOF
 )
   assert_equal "$(cat "$TRACE_LOG")" "$expected"
+}
+
+@test "service_to_service: a custom In-cluster name taken by a Service outside nullplatform fails with a hint to pick another" {
+  export STABLE_SERVICE_FIXTURE="foreign"
+  export CONTEXT=$(echo "$CONTEXT" | jq '.scope.capabilities.service_to_service_name = "checkout" | .names.stable_service = "checkout" | .service_to_service.hostnames = ["checkout.apps.svc.cluster.local"]')
+
+  run bash -c 'source "$SCRIPT"'
+
+  [ "$status" -eq 1 ]
+  local expected
+  expected=$(cat <<'EOF'
+🔍 Validating gateways referenced by the HTTPRoute...
+✅ Gateway 'gateways/gateway-internal' exists
+✅ All gateways exist: gateways/gateway-internal
+🔍 Validating service-to-service routing for checkout.apps.svc.cluster.local...
+❌ Service 'apps/checkout' already exists and is not this scope's stable service
+💡 Possible causes:
+   - The scope's In-cluster name 'checkout' is already taken in this Kubernetes namespace
+   - A Service with this name was created outside nullplatform
+🔧 How to fix:
+   - Choose another In-cluster name in the scope's ADVANCED settings, or clear it to use the default
+   - Or rename or delete the existing Service: kubectl get service checkout -n apps --show-labels
+EOF
+)
+  assert_equal "$output" "$expected"
 }

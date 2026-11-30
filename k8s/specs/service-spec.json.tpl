@@ -227,6 +227,16 @@
                   },
                   {
                      "type":"Category",
+                     "label":"In-cluster name",
+                     "elements":[
+                        {
+                           "type":"Control",
+                           "scope":"#/properties/service_to_service_name"
+                        }
+                     ]
+                  },
+                  {
+                     "type":"Category",
                      "label":"Scheduled Stop",
                      "elements":[
                         {
@@ -694,6 +704,13 @@
 
             ],
             "description":"Configure additional ports for your application"
+         },
+         "service_to_service_name":{
+            "type":"string",
+            "title":"In-cluster name",
+            "pattern":"^[a-z]([-a-z0-9]*[a-z0-9])?$",
+            "maxLength":63,
+            "description":"Name other workloads call in the cluster. Empty: {app}-{scope}, or the provider's name_pattern. Changing it is on you: clients of the old name stop resolving, and the deploy fails if a Service with this name already exists in the namespace."
          },
          "continuous_delivery":{
             "type":"object",

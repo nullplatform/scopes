@@ -278,12 +278,17 @@ NP_NAMING_STABLE_SERVICE_BUDGET=63
 NP_NAMING_STABLE_SERVICE_LABEL="nullplatform.io/stable-service=true"
 
 np_naming_stable_service() {
-	local pattern name existing status
+	local custom pattern name existing status
+	custom="$(echo "$CONTEXT" | jq -r '.scope.capabilities.service_to_service_name // ""')"
+	if [ -n "$custom" ]; then
+		echo "$custom"
+		return 0
+	fi
 	pattern="$(echo "$CONTEXT" | jq -r '.service_to_service.name_pattern // "{.application.slug}-{.scope.slug}"')"
 
 	name="$(np_name_render "$NP_NAMING_STABLE_SERVICE_BUDGET" "$pattern")" || return 1
 
-	existing="$(np_naming_list_by_label service "${K8S_NAMESPACE:-nullplatform}" "$NP_NAMING_STABLE_SERVICE_LABEL,scope_id=$NP_NAME_SCOPE_ID")"
+	existing="$(np_naming_list_by_label service "${K8S_NAMESPACE:-nullplatform}" "$NP_NAMING_STABLE_SERVICE_LABEL,scope_id=$NP_NAME_SCOPE_ID,!nullplatform.io/stable-service-custom")"
 	status=$?
 
 	case "$status" in
