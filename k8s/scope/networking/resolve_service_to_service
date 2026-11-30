@@ -4,9 +4,7 @@ resolve_service_to_service() {
   local enabled mode gateway_name gateway_default listener_prefix cluster_domain name_pattern
 
   enabled=$(get_config_value \
-    --provider '.providers["scope-configurations"].networking.service_to_service.enabled' \
     --provider '.providers["container-orchestration"].gateway.service_to_service.enabled' \
-    --env SERVICE_TO_SERVICE_ENABLED \
     --default "false"
   )
 
@@ -17,16 +15,14 @@ resolve_service_to_service() {
       log error "❌ service_to_service.enabled must be true or false, got: '$enabled'"
       log error ""
       log error "🔧 How to fix:"
-      log error "   • Set networking.service_to_service.enabled in scope-configurations (or SERVICE_TO_SERVICE_ENABLED) to true or false"
+      log error "   • Set gateway.service_to_service.enabled in the container-orchestration provider to true or false"
       log error ""
       return 1
       ;;
   esac
 
   mode=$(get_config_value \
-    --provider '.providers["scope-configurations"].networking.service_to_service.mode' \
     --provider '.providers["container-orchestration"].gateway.service_to_service.mode' \
-    --env SERVICE_TO_SERVICE_MODE \
     --default "shared"
   )
 
@@ -34,7 +30,6 @@ resolve_service_to_service() {
     shared)
       if [ "$SCOPE_VISIBILITY" = "public" ]; then
         gateway_default=$(get_config_value \
-          --provider '.providers["scope-configurations"].networking.gateway_private_name' \
           --provider '.providers["container-orchestration"].gateway.private_name' \
           --default "${PRIVATE_GATEWAY_NAME:-gateway-internal}"
         )
@@ -47,7 +42,7 @@ resolve_service_to_service() {
       log error "❌ service_to_service.mode must be shared or dedicated, got: '$mode'"
       log error ""
       log error "🔧 How to fix:"
-      log error "   • Set networking.service_to_service.mode in scope-configurations (or SERVICE_TO_SERVICE_MODE) to shared or dedicated"
+      log error "   • Set gateway.service_to_service.mode in the container-orchestration provider to shared or dedicated"
       log error "   • Use the mode the cluster's in-cluster gateway was installed with (gateway.inCluster.mode in the base chart)"
       log error ""
       return 1
@@ -55,22 +50,18 @@ resolve_service_to_service() {
   esac
 
   gateway_name=$(get_config_value \
-    --provider '.providers["scope-configurations"].networking.service_to_service.gateway_name' \
     --provider '.providers["container-orchestration"].gateway.service_to_service.gateway_name' \
     --default "$gateway_default"
   )
   listener_prefix=$(get_config_value \
-    --provider '.providers["scope-configurations"].networking.service_to_service.listener_prefix' \
     --provider '.providers["container-orchestration"].gateway.service_to_service.listener_prefix' \
     --default "in-cluster-"
   )
   cluster_domain=$(get_config_value \
-    --provider '.providers["scope-configurations"].networking.service_to_service.cluster_domain' \
     --provider '.providers["container-orchestration"].gateway.service_to_service.cluster_domain' \
     --default "cluster.local"
   )
   name_pattern=$(get_config_value \
-    --provider '.providers["scope-configurations"].networking.service_to_service.name_pattern' \
     --provider '.providers["container-orchestration"].gateway.service_to_service.name_pattern' \
     --default "{.application.slug}-{.scope.slug}"
   )

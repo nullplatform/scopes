@@ -802,8 +802,6 @@ scope_runs_in() {
 # Service-to-service
 # =============================================================================
 @test "build_context: service-to-service is off by default and leaves the context untouched" {
-  unset SERVICE_TO_SERVICE_ENABLED
-
   source "$SCRIPT"
 
   assert_equal "$(echo "$CONTEXT" | jq -r 'has("service_to_service")')" "false"
@@ -811,7 +809,7 @@ scope_runs_in() {
 }
 
 @test "build_context: service-to-service shared mode defaults to the private gateway, even for a public scope" {
-  export CONTEXT=$(echo "$CONTEXT" | jq '.providers["scope-configurations"].networking.service_to_service = {"enabled": true}')
+  export CONTEXT=$(echo "$CONTEXT" | jq '.providers["container-orchestration"].gateway.service_to_service = {"enabled": true}')
 
   source "$SCRIPT"
 
@@ -821,8 +819,7 @@ scope_runs_in() {
 }
 
 @test "build_context: service-to-service dedicated mode uses gateway-in-cluster and adds <svc>.<ns>, never the bare <svc>" {
-  export SERVICE_TO_SERVICE_ENABLED=true
-  export SERVICE_TO_SERVICE_MODE=dedicated
+  export CONTEXT=$(echo "$CONTEXT" | jq '.providers["container-orchestration"].gateway.service_to_service = {"enabled": true, "mode": "dedicated"}')
 
   source "$SCRIPT"
 
@@ -830,20 +827,26 @@ scope_runs_in() {
   assert_equal "$(echo "$CONTEXT" | jq -c .service_to_service.hostnames)" '["test-app-test-scope.default-namespace.svc.cluster.local","test-app-test-scope.default-namespace"]'
 }
 
-@test "build_context: service-to-service settings from container-orchestration, scope-configurations wins" {
-  export SERVICE_TO_SERVICE_MODE=shared
-  export CONTEXT=$(echo "$CONTEXT" | jq '
-    .providers["container-orchestration"].gateway.service_to_service = {"enabled": true, "mode": "dedicated", "gateway_name": "co-in-cluster", "listener_prefix": "s2s-", "cluster_domain": "corp.local"}
-    | .providers["scope-configurations"].networking.service_to_service = {"gateway_name": "scope-in-cluster"}')
+@test "build_context: service-to-service settings from the container-orchestration provider" {
+  export CONTEXT=$(echo "$CONTEXT" | jq '.providers["container-orchestration"].gateway.service_to_service = {"enabled": true, "mode": "dedicated", "gateway_name": "co-in-cluster", "listener_prefix": "s2s-", "cluster_domain": "corp.local"}')
 
   source "$SCRIPT"
 
-  assert_equal "$(echo "$CONTEXT" | jq -c '.service_to_service | [.mode, .gateway_name, .listener_prefix, .gateway_host]')" '["dedicated","scope-in-cluster","s2s-","scope-in-cluster-istio.gateways.svc.corp.local"]'
+  assert_equal "$(echo "$CONTEXT" | jq -c '.service_to_service | [.mode, .gateway_name, .listener_prefix, .gateway_host]')" '["dedicated","co-in-cluster","s2s-","co-in-cluster-istio.gateways.svc.corp.local"]'
+}
+
+@test "build_context: service-to-service ignores the env vars and scope-configurations" {
+  export SERVICE_TO_SERVICE_ENABLED=true SERVICE_TO_SERVICE_MODE=dedicated
+  export CONTEXT=$(echo "$CONTEXT" | jq '.providers["scope-configurations"].networking.service_to_service = {"enabled": true, "mode": "dedicated"}')
+
+  source "$SCRIPT"
+
+  assert_equal "$(echo "$CONTEXT" | jq -r 'has("service_to_service")')" "false"
+  assert_equal "$(echo "$CONTEXT" | jq -r '.names | has("stable_service")')" "false"
 }
 
 @test "build_context: service-to-service fails on an unknown mode" {
-  export SERVICE_TO_SERVICE_ENABLED=true
-  export SERVICE_TO_SERVICE_MODE=mesh
+  export CONTEXT=$(echo "$CONTEXT" | jq '.providers["container-orchestration"].gateway.service_to_service = {"enabled": true, "mode": "mesh"}')
 
   run bash -c 'source "$SCRIPT"'
 
@@ -855,47 +858,24 @@ scope_runs_in() {
 ❌ service_to_service.mode must be shared or dedicated, got: 'mesh'
 
 🔧 How to fix:
-   • Set networking.service_to_service.mode in scope-configurations (or SERVICE_TO_SERVICE_MODE) to shared or dedicated
+   • Set gateway.service_to_service.mode in the container-orchestration provider to shared or dedicated
    • Use the mode the cluster's in-cluster gateway was installed with (gateway.inCluster.mode in the base chart)
 EOF
 )
   assert_equal "$output" "$expected"
 }
 
-@test "build_context: service-to-service enabled accepts a boolean or a string in scope-configurations" {
-  unset SERVICE_TO_SERVICE_ENABLED
+@test "build_context: service-to-service enabled accepts a boolean or a string" {
   local value base="$CONTEXT"
   for value in true '"true"'; do
-    export CONTEXT=$(echo "$base" | jq --argjson v "$value" '.providers["scope-configurations"].networking.service_to_service = {"enabled": $v}')
+    export CONTEXT=$(echo "$base" | jq --argjson v "$value" '.providers["container-orchestration"].gateway.service_to_service = {"enabled": $v}')
     source "$SCRIPT"
     assert_equal "$(echo "$CONTEXT" | jq -r '.service_to_service.enabled')" "true" || return 1
   done
 }
 
-@test "build_context: service-to-service enabled false, boolean or string, wins over the env var" {
-  export SERVICE_TO_SERVICE_ENABLED=true
-  local value base="$CONTEXT"
-  for value in false '"false"'; do
-    export CONTEXT=$(echo "$base" | jq --argjson v "$value" '.providers["scope-configurations"].networking.service_to_service = {"enabled": $v}')
-    source "$SCRIPT"
-    assert_equal "$(echo "$CONTEXT" | jq -r 'has("service_to_service")')" "false" || return 1
-  done
-}
-
-@test "build_context: SCOPE_CONFIGURATION_SLUG reads service-to-service from that spec's provider, not the CLI's top level" {
-  unset SERVICE_TO_SERVICE_ENABLED
-  export SCOPE_CONFIGURATION_SLUG=containers-s2s-e2e
-  export CONTEXT=$(echo "$CONTEXT" | jq '.providers["scope-configurations"] = {
-    "networking": {"service_to_service": {"enabled": "false"}},
-    "containers-s2s-e2e": {"networking": {"service_to_service": {"enabled": "true", "mode": "dedicated"}}}}')
-
-  source "$SCRIPT"
-
-  assert_equal "$(echo "$CONTEXT" | jq -c '.service_to_service | [.enabled, .mode]')" '[true,"dedicated"]'
-}
-
 @test "build_context: service-to-service fails on an enabled value that is not a boolean" {
-  export SERVICE_TO_SERVICE_ENABLED=yes
+  export CONTEXT=$(echo "$CONTEXT" | jq '.providers["container-orchestration"].gateway.service_to_service = {"enabled": "yes"}')
 
   run bash -c 'source "$SCRIPT"'
 
@@ -907,7 +887,7 @@ EOF
 ❌ service_to_service.enabled must be true or false, got: 'yes'
 
 🔧 How to fix:
-   • Set networking.service_to_service.enabled in scope-configurations (or SERVICE_TO_SERVICE_ENABLED) to true or false
+   • Set gateway.service_to_service.enabled in the container-orchestration provider to true or false
 EOF
 )
   assert_equal "$output" "$expected"
