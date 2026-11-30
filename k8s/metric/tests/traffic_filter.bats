@@ -37,6 +37,24 @@ query() {
   export METRIC_NAME="http.rpm"
   run bash "$SCRIPT"
   [ "$status" -eq 0 ]
+  local expected
+  expected=$(cat <<'EOF'
+{"metric":"http.rpm","type":"gauge","period_in_seconds":300,"unit":"count_per_minute","results":[
+  {
+    "selector": {
+      "traffic": "internal"
+    },
+    "data": [
+      {
+        "timestamp": "2026-11-27T17:20:00Z",
+        "value": 1.5
+      }
+    ]
+  }
+]}
+EOF
+)
+  assert_equal "$output" "$expected"
   assert_equal "$(query)" 'sum(rate(nullplatform_http_response_time_count{application_id="10",scope_id="20"}[5m])) * 60'
 }
 
@@ -44,6 +62,24 @@ query() {
   export METRIC_NAME="http.rpm" TRAFFIC="internal"
   run bash "$SCRIPT"
   [ "$status" -eq 0 ]
+  local expected
+  expected=$(cat <<'EOF'
+{"metric":"http.rpm","type":"gauge","period_in_seconds":300,"unit":"count_per_minute","results":[
+  {
+    "selector": {
+      "traffic": "internal"
+    },
+    "data": [
+      {
+        "timestamp": "2026-11-27T17:20:00Z",
+        "value": 1.5
+      }
+    ]
+  }
+]}
+EOF
+)
+  assert_equal "$output" "$expected"
   assert_equal "$(query)" 'sum(rate(nullplatform_http_response_time_count{application_id="10",scope_id="20",traffic="internal"}[5m])) * 60'
 }
 
@@ -51,16 +87,50 @@ query() {
   export METRIC_NAME="http.error_rate" TRAFFIC="external"
   run bash "$SCRIPT"
   [ "$status" -eq 0 ]
-  assert_contains "$(query)" 'nullplatform_http_response_time_count{application_id="10",scope_id="20",traffic="external"}'
-  assert_contains "$(query)" '{application_id="10",scope_id="20",traffic="external",quality="OK (2XX, 3XX)"}'
+  local expected
+  expected=$(cat <<'EOF'
+{"metric":"http.error_rate","type":"gauge","period_in_seconds":300,"unit":"percent","results":[
+  {
+    "selector": {
+      "traffic": "internal"
+    },
+    "data": [
+      {
+        "timestamp": "2026-11-27T17:20:00Z",
+        "value": 1.5
+      }
+    ]
+  }
+]}
+EOF
+)
+  assert_equal "$output" "$expected"
+  assert_equal "$(query)" '((sum(rate(nullplatform_http_response_time_count{application_id="10",scope_id="20",traffic="external"}[5m])) * 60 - sum(rate(nullplatform_http_response_time_count{application_id="10",scope_id="20",traffic="external",quality="OK (2XX, 3XX)"}[5m])) * 60) / (sum(rate(nullplatform_http_response_time_count{application_id="10",scope_id="20",traffic="external"}[5m])) * 60 )) *100'
 }
 
 @test "http.response_time grouped by traffic returns the label as selector" {
   export METRIC_NAME="http.response_time" GROUP_BY="traffic"
   run bash "$SCRIPT"
   [ "$status" -eq 0 ]
-  assert_contains "$(query)" ') by (traffic)/sum('
-  assert_equal "$(echo "$output" | jq -c '.results[0].selector')" '{"traffic":"internal"}'
+  assert_equal "$(query)" 'sum(idelta(nullplatform_http_response_time{application_id="10",scope_id="20"}[5m])) by (traffic)/sum(idelta(nullplatform_http_response_time_count{application_id="10",scope_id="20"}[5m])) by (traffic)'
+  local expected
+  expected=$(cat <<'EOF'
+{"metric":"http.response_time","type":"gauge","period_in_seconds":300,"unit":"seconds","results":[
+  {
+    "selector": {
+      "traffic": "internal"
+    },
+    "data": [
+      {
+        "timestamp": "2026-11-27T17:20:00Z",
+        "value": 1.5
+      }
+    ]
+  }
+]}
+EOF
+)
+  assert_equal "$output" "$expected"
 }
 
 @test "traffic is ignored for system and healthcheck metrics" {
@@ -69,14 +139,20 @@ query() {
     METRIC_NAME="$m" run bash "$SCRIPT"
     [ "$status" -eq 0 ]
   done
-  [[ "$(query)" != *traffic* ]]
+  local expected
+  expected=$(cat <<'EOF'
+avg(nullplatform_system_cpu_usage_percentage{application_id="10",scope_id="20"})
+sum(rate(nullplatform_http_response_time_count{application_id="10",scope_id="20",is_healthcheck="yes"}[5m]))
+EOF
+)
+  assert_equal "$(query)" "$expected"
 }
 
 @test "invalid traffic value fails without querying" {
   export METRIC_NAME="http.rpm" TRAFFIC='internal"}) or vector(1'
   run bash "$SCRIPT"
   [ "$status" -eq 1 ]
-  assert_contains "$output" "traffic must be internal or external"
+  assert_equal "$output" '{"error":"traffic must be internal or external"}'
   [ ! -s "$CURL_LOG" ]
 }
 
