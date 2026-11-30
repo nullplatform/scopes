@@ -1,7 +1,4 @@
 #!/usr/bin/env bats
-# =============================================================================
-# Unit tests for deployment/networking/gateway/service_to_service_gateway_move
-# =============================================================================
 
 setup() {
   export PROJECT_ROOT="$(cd "$BATS_TEST_DIRNAME/../../../../.." && pwd)"
@@ -144,7 +141,7 @@ JSON
   run service_to_service_previous_gateway
 
   [ "$status" -eq 0 ]
-  assert_contains "$output" "Could not read the live service-to-service objects"
+  assert_equal "$output" '⚠️  Could not read the live service-to-service objects; a gateway change, if any, is applied at once'
 }
 
 @test "gateway move: finish does nothing when the ExternalName already points at the gateway" {
@@ -152,7 +149,7 @@ JSON
 
   service_to_service_finish_gateway_move
 
-  [[ "$(cat "$KUBECTL_LOG")" != *"patch"* ]] || false
+  assert_equal "$(cat "$KUBECTL_LOG")" 'get service checkout -n apps --ignore-not-found -o jsonpath={.spec.externalName}'
   assert_equal "$SERVICE_TO_SERVICE_MOVE_PENDING_GATEWAY" ""
 }
 
@@ -162,8 +159,23 @@ JSON
   run service_to_service_finish_gateway_move
 
   [ "$status" -eq 0 ]
-  assert_contains "$(cat "$KUBECTL_LOG")" 'patch service checkout -n apps --type merge -p {"spec":{"externalName":"gateway-in-cluster-istio.gateways.svc.cluster.local"}}'
-  assert_contains "$output" "✅ checkout now resolves to gateway-in-cluster-istio.gateways.svc.cluster.local"
+  local expected
+  expected=$(cat <<'EOF'
+get service checkout -n apps --ignore-not-found -o jsonpath={.spec.externalName}
+get httproute checkout-http-8080 -n apps -o json
+get httproute checkout-grpc-9090 -n apps -o json
+get httproute checkout-http-8080 -n apps -o json
+get httproute checkout-grpc-9090 -n apps -o json
+patch service checkout -n apps --type merge -p {"spec":{"externalName":"gateway-in-cluster-istio.gateways.svc.cluster.local"}}
+EOF
+)
+  assert_equal "$(cat "$KUBECTL_LOG")" "$expected"
+  expected=$(cat <<'EOF'
+📝 Waiting for gateway gateways/gateway-in-cluster to accept the internal routes before moving checkout from gateway-private-istio.gateways.svc.cluster.local
+✅ checkout now resolves to gateway-in-cluster-istio.gateways.svc.cluster.local
+EOF
+)
+  assert_equal "$output" "$expected"
   service_to_service_finish_gateway_move >/dev/null
   assert_equal "$SERVICE_TO_SERVICE_MOVE_PENDING_GATEWAY" ""
 }
@@ -174,8 +186,26 @@ JSON
   run service_to_service_finish_gateway_move
 
   [ "$status" -eq 0 ]
-  [[ "$(cat "$KUBECTL_LOG")" != *"patch"* ]] || false
-  assert_contains "$output" "has not accepted checkout-http-8080 checkout-grpc-9090 after 4s; checkout keeps pointing at $LIVE_HOST"
+  local expected
+  expected=$(cat <<'EOF'
+get service checkout -n apps --ignore-not-found -o jsonpath={.spec.externalName}
+get httproute checkout-http-8080 -n apps -o json
+get httproute checkout-grpc-9090 -n apps -o json
+get httproute checkout-http-8080 -n apps -o json
+get httproute checkout-grpc-9090 -n apps -o json
+get httproute checkout-http-8080 -n apps -o json
+get httproute checkout-grpc-9090 -n apps -o json
+get httproute checkout-http-8080 -n apps -o json
+get httproute checkout-grpc-9090 -n apps -o json
+EOF
+)
+  assert_equal "$(cat "$KUBECTL_LOG")" "$expected"
+  expected=$(cat <<'EOF'
+📝 Waiting for gateway gateways/gateway-in-cluster to accept the internal routes before moving checkout from gateway-private-istio.gateways.svc.cluster.local
+⚠️  Gateway gateways/gateway-in-cluster has not accepted checkout-http-8080 checkout-grpc-9090 after 4s; checkout keeps pointing at gateway-private-istio.gateways.svc.cluster.local, which still serves them. The next deployment retries the move
+EOF
+)
+  assert_equal "$output" "$expected"
   service_to_service_finish_gateway_move >/dev/null
   assert_equal "$SERVICE_TO_SERVICE_MOVE_PENDING_GATEWAY" "gateways/gateway-in-cluster"
 }
@@ -186,9 +216,22 @@ JSON
   run service_to_service_finish_gateway_move
 
   [ "$status" -eq 0 ]
-  [[ "$(cat "$KUBECTL_LOG")" != *"patch"* ]] || false
-  assert_contains "$output" "Gateway gateways/gateway-in-cluster rejected checkout-http-8080 checkout-grpc-9090; checkout keeps pointing at $LIVE_HOST"
-  [ "$(grep -c 'get httproute checkout-http-8080' "$KUBECTL_LOG")" -le 2 ]
+  local expected
+  expected=$(cat <<'EOF'
+get service checkout -n apps --ignore-not-found -o jsonpath={.spec.externalName}
+get httproute checkout-http-8080 -n apps -o json
+get httproute checkout-grpc-9090 -n apps -o json
+get httproute checkout-http-8080 -n apps -o json
+get httproute checkout-grpc-9090 -n apps -o json
+EOF
+)
+  assert_equal "$(cat "$KUBECTL_LOG")" "$expected"
+  expected=$(cat <<'EOF'
+📝 Waiting for gateway gateways/gateway-in-cluster to accept the internal routes before moving checkout from gateway-private-istio.gateways.svc.cluster.local
+⚠️  Gateway gateways/gateway-in-cluster rejected checkout-http-8080 checkout-grpc-9090; checkout keeps pointing at gateway-private-istio.gateways.svc.cluster.local, which still serves them. Fix the gateway's listeners; the next deployment retries the move
+EOF
+)
+  assert_equal "$output" "$expected"
 }
 
 @test "gateway move: finish does not wait when a rollback left the routes on the live gateway only" {
@@ -197,6 +240,13 @@ JSON
   run service_to_service_finish_gateway_move
 
   [ "$status" -eq 0 ]
-  [[ "$(cat "$KUBECTL_LOG")" != *"patch"* ]] || false
-  assert_contains "$output" "not attached to gateways/gateway-in-cluster; checkout stays on $LIVE_HOST"
+  local expected
+  expected=$(cat <<'EOF'
+get service checkout -n apps --ignore-not-found -o jsonpath={.spec.externalName}
+get httproute checkout-http-8080 -n apps -o json
+get httproute checkout-grpc-9090 -n apps -o json
+EOF
+)
+  assert_equal "$(cat "$KUBECTL_LOG")" "$expected"
+  assert_equal "$output" '📋 The internal routes are not attached to gateways/gateway-in-cluster; checkout stays on gateway-private-istio.gateways.svc.cluster.local'
 }

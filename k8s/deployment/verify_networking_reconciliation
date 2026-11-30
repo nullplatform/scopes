@@ -6,7 +6,6 @@ service_to_service_finish_gateway_move
 
 log debug "🔍 Verifying networking reconciliation for DNS type: $DNS_TYPE"
 
-# The rendered route decides the verifier: Istio scopes run HTTPRoutes whatever the DNS type.
 ROUTE_KIND=""
 for ROUTE_SOURCE in "${INGRESS_FILE:-}" "${INGRESS_TEMPLATE:-}"; do
   [ -n "$ROUTE_SOURCE" ] && [ -f "$ROUTE_SOURCE" ] || continue

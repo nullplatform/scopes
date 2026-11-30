@@ -41,8 +41,7 @@ fail_reconciliation() {
     exit 1
 }
 
-# While a service-to-service gateway move is pending, the new gateway's verdict is a warning:
-# callers still reach the route through the live one.
+# While a gateway move is pending, callers still reach the route through the live gateway: warn only.
 skip_pending_gateway() {
     local pending_parent
     pending_parent=$(echo "$parents_status" | jq -c --arg gw "$VERIFY_PENDING_GATEWAY" '[.[] | select(.gateway == $gw)][0] // empty')

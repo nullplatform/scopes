@@ -520,7 +520,6 @@ log debug "🔍 prestop_sleep_mode resolved to ${PRESTOP_SLEEP_MODE}"
 
 NP_SERVICE_TO_SERVICE_RESERVED_PORTS="443 15000 15001 15004 15006 15008 15009 15020 15021 15090"
 
-# Prints the scope's HTTP and GRPC ports (main first) when service-to-service is enabled and usable here.
 resolve_service_to_service_ports() {
   [ "$(echo "$CONTEXT" | jq -r '.service_to_service.enabled // false')" = "true" ] || return 0
 

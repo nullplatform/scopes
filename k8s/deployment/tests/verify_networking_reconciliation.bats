@@ -103,8 +103,11 @@ teardown() {
       source '$BATS_TEST_DIRNAME/../verify_networking_reconciliation'
     "
     [ "$status" -eq 0 ] || return 1
-    assert_contains "$output" "🔍 Verifying HTTPRoute reconciliation..." || return 1
-    [[ "$output" != *"Verifying ingress reconciliation"* ]] || return 1
+    assert_equal "$output" "🔍 Verifying networking reconciliation for DNS type: $dns
+🔍 Verifying HTTPRoute reconciliation...
+📋 HTTPRoute: null | Namespace: nullplatform | Timeout: 10s
+✅ HTTPRoute successfully reconciled (Accepted: True, ResolvedRefs: True)
+✅ Gateways: nullplatform/null" || return 1
   done
 }
 
@@ -122,5 +125,13 @@ teardown() {
   "
 
   [ "$status" -eq 0 ]
-  assert_contains "$output" "🔍 Verifying ingress reconciliation..."
+  local expected
+  expected=$(cat <<'EOF'
+🔍 Verifying networking reconciliation for DNS type: external_dns
+🔍 Verifying ingress reconciliation...
+📋 Ingress: null | Namespace:  | Timeout: 120s
+⚠️ Skipping ALB verification (ALB access needed for blue-green traffic validation)
+EOF
+)
+  assert_equal "$output" "$expected"
 }

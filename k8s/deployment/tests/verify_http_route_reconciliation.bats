@@ -326,7 +326,6 @@ enable_service_to_service() {
   mkdir -p "$ROUTES_DIR"
 }
 
-# Usage: internal_route <name> <condition json>...
 internal_route() {
   local name="$1"
   shift
@@ -353,10 +352,23 @@ run_verify_routes() {
   run_verify_routes
 
   [ "$status" -eq 0 ]
-  assert_contains "$output" "📋 HTTPRoute: k-8-s-my-app-scope-123-internet-facing | Namespace: test-namespace | Timeout: 1s"
-  assert_contains "$output" "📋 HTTPRoute: checkout-api-production-http-8080 | Namespace: test-namespace | Timeout: 1s"
-  assert_contains "$output" "📋 HTTPRoute: checkout-api-production-http-8081 | Namespace: test-namespace | Timeout: 1s"
-  assert_contains "$output" "✅ Gateways: gateways/gateway-internal"
+  local expected
+  expected=$(cat <<'EOF'
+🔍 Verifying HTTPRoute reconciliation...
+📋 HTTPRoute: k-8-s-my-app-scope-123-internet-facing | Namespace: test-namespace | Timeout: 1s
+✅ HTTPRoute successfully reconciled (Accepted: True, ResolvedRefs: True)
+✅ Gateways: gateways/gateway-public
+🔍 Verifying HTTPRoute reconciliation...
+📋 HTTPRoute: checkout-api-production-http-8080 | Namespace: test-namespace | Timeout: 1s
+✅ HTTPRoute successfully reconciled (Accepted: True, ResolvedRefs: True)
+✅ Gateways: gateways/gateway-internal
+🔍 Verifying HTTPRoute reconciliation...
+📋 HTTPRoute: checkout-api-production-http-8081 | Namespace: test-namespace | Timeout: 1s
+✅ HTTPRoute successfully reconciled (Accepted: True, ResolvedRefs: True)
+✅ Gateways: gateways/gateway-internal
+EOF
+)
+  assert_equal "$output" "$expected"
 }
 
 @test "verify_http_route_reconciliation: verifies the grpc-<port> route of a GRPC port" {
@@ -370,7 +382,27 @@ run_verify_routes() {
   run_verify_routes
 
   [ "$status" -eq 0 ]
-  assert_contains "$output" "📋 HTTPRoute: checkout-api-production-grpc-9090 | Namespace: test-namespace | Timeout: 1s"
+  local expected
+  expected=$(cat <<'EOF'
+🔍 Verifying HTTPRoute reconciliation...
+📋 HTTPRoute: k-8-s-my-app-scope-123-internet-facing | Namespace: test-namespace | Timeout: 1s
+✅ HTTPRoute successfully reconciled (Accepted: True, ResolvedRefs: True)
+✅ Gateways: gateways/gateway-public
+🔍 Verifying HTTPRoute reconciliation...
+📋 HTTPRoute: checkout-api-production-http-8080 | Namespace: test-namespace | Timeout: 1s
+✅ HTTPRoute successfully reconciled (Accepted: True, ResolvedRefs: True)
+✅ Gateways: gateways/gateway-internal
+🔍 Verifying HTTPRoute reconciliation...
+📋 HTTPRoute: checkout-api-production-http-8081 | Namespace: test-namespace | Timeout: 1s
+✅ HTTPRoute successfully reconciled (Accepted: True, ResolvedRefs: True)
+✅ Gateways: gateways/gateway-internal
+🔍 Verifying HTTPRoute reconciliation...
+📋 HTTPRoute: checkout-api-production-grpc-9090 | Namespace: test-namespace | Timeout: 1s
+✅ HTTPRoute successfully reconciled (Accepted: True, ResolvedRefs: True)
+✅ Gateways: gateways/gateway-internal
+EOF
+)
+  assert_equal "$output" "$expected"
 }
 
 @test "verify_http_route_reconciliation: fails when an internal HTTPRoute is rejected" {
@@ -382,8 +414,33 @@ run_verify_routes() {
   run_verify_routes
 
   [ "$status" -eq 1 ]
-  assert_contains "$output" "❌ HTTPRoute failed to reconcile on gateway gateways/gateway-internal"
-  assert_contains "$output" "- Reason: NoMatchingListenerHostname"
+  local expected
+  expected=$(cat <<'EOF'
+🔍 Verifying HTTPRoute reconciliation...
+📋 HTTPRoute: k-8-s-my-app-scope-123-internet-facing | Namespace: test-namespace | Timeout: 1s
+✅ HTTPRoute successfully reconciled (Accepted: True, ResolvedRefs: True)
+✅ Gateways: gateways/gateway-public
+🔍 Verifying HTTPRoute reconciliation...
+📋 HTTPRoute: checkout-api-production-http-8080 | Namespace: test-namespace | Timeout: 1s
+✅ HTTPRoute successfully reconciled (Accepted: True, ResolvedRefs: True)
+✅ Gateways: gateways/gateway-internal
+🔍 Verifying HTTPRoute reconciliation...
+📋 HTTPRoute: checkout-api-production-http-8081 | Namespace: test-namespace | Timeout: 1s
+❌ HTTPRoute failed to reconcile on gateway gateways/gateway-internal
+❌ HTTPRoute not accepted by Gateway
+💡 Possible causes:
+   - Reason: NoMatchingListenerHostname
+   - Message: no listener matches
+📋 All conditions:
+   - Accepted: False (NoMatchingListenerHostname) - no listener matches
+   - ResolvedRefs: True (ResolvedRefs) - Refs resolved
+🔧 How to fix:
+   - Check Gateway configuration
+   - Verify the gateway gateways/gateway-internal exists and allows routes from namespace test-namespace
+   - Verify HTTPRoute spec matches Gateway requirements
+EOF
+)
+  assert_equal "$output" "$expected"
 }
 
 @test "verify_http_route_reconciliation: traces each internal HTTPRoute as its own iteration" {
@@ -396,8 +453,27 @@ run_verify_routes() {
   run_verify_routes
 
   [ "$status" -eq 0 ]
-  assert_contains "$(cat "$TRACE_LOG")" "np_scope_step_begin verify-internal-httproute --iteration 0 --title Verify HTTPRoute reconciliation (checkout-api-production-http-8080)"
-  assert_contains "$(cat "$TRACE_LOG")" "np_scope_step_begin verify-internal-httproute --iteration 1 --title Verify HTTPRoute reconciliation (checkout-api-production-http-8081)"
+  local expected
+  expected=$(cat <<'EOF'
+np_scope_step_begin verify-httproute --title Verify HTTPRoute reconciliation (k-8-s-my-app-scope-123-internet-facing)
+np_scope_wait_heartbeat httproute-reconciliation 0 1 pending
+np_scope_output gateways [{"gateway":"gateways/gateway-public","accepted":"True","resolved_refs":"True"}]
+np_scope_consumes k8s-gateway:gateways/gateway-public
+np_scope_step_end 0
+np_scope_step_begin verify-internal-httproute --iteration 0 --title Verify HTTPRoute reconciliation (checkout-api-production-http-8080)
+np_scope_wait_heartbeat httproute-reconciliation 0 1 pending
+np_scope_output gateways [{"gateway":"gateways/gateway-internal","accepted":"True","resolved_refs":"True"}]
+np_scope_consumes k8s-gateway:gateways/gateway-internal
+np_scope_step_end 0
+np_scope_step_begin verify-internal-httproute --iteration 1 --title Verify HTTPRoute reconciliation (checkout-api-production-http-8081)
+np_scope_wait_heartbeat httproute-reconciliation 0 1 pending
+np_scope_output gateways [{"gateway":"gateways/gateway-internal","accepted":"True","resolved_refs":"True"}]
+np_scope_consumes k8s-gateway:gateways/gateway-internal
+np_scope_step_end 0
+np_scope_explain --title Verify networking --what HTTPRoute k-8-s-my-app-scope-123-internet-facing reconciled — DNS routing verified
+EOF
+)
+  assert_equal "$(cat "$TRACE_LOG")" "$expected"
   assert_equal "$(tail -1 "$TRACE_LOG")" "np_scope_explain --title Verify networking --what HTTPRoute k-8-s-my-app-scope-123-internet-facing reconciled — DNS routing verified"
 }
 
@@ -408,10 +484,19 @@ run_verify_routes() {
   run_verify
 
   [ "$status" -eq 0 ]
-  [[ "$(cat "$TRACE_LOG")" != *"verify-internal-httproute"* ]] || false
+  local expected
+  expected=$(cat <<'EOF'
+np_scope_step_begin verify-httproute --title Verify HTTPRoute reconciliation (k-8-s-my-app-scope-123-internet-facing)
+np_scope_wait_heartbeat httproute-reconciliation 0 1 pending
+np_scope_output gateways [{"gateway":"gateways/gateway-public","accepted":"True","resolved_refs":"True"}]
+np_scope_consumes k8s-gateway:gateways/gateway-public
+np_scope_step_end 0
+np_scope_explain --title Verify networking --what HTTPRoute k-8-s-my-app-scope-123-internet-facing reconciled — DNS routing verified
+EOF
+)
+  assert_equal "$(cat "$TRACE_LOG")" "$expected"
 }
 
-# Usage: moving_route <name> <new gateway Accepted condition json>
 moving_route() {
   jq -n --argjson old "$(ref gateway-internal gateways)" --argjson new "$(ref gateway-in-cluster gateways)" \
     --argjson old_parent "$(parent gateway-internal gateways "$ACCEPTED" "$RESOLVED")" \
@@ -430,9 +515,45 @@ moving_route() {
   run_verify_routes
 
   [ "$status" -eq 0 ]
-  assert_contains "$output" "⚠️  HTTPRoute checkout-api-production-http-8081 not accepted by gateways/gateway-in-cluster yet (NoMatchingListenerHostname: no listener matches)"
-  assert_contains "$(cat "$TRACE_LOG")" "np_scope_output pending_gateway"
-  [[ "$output" != *"❌"* ]] || false
+  local expected
+  expected=$(cat <<'EOF'
+🔍 Verifying HTTPRoute reconciliation...
+📋 HTTPRoute: k-8-s-my-app-scope-123-internet-facing | Namespace: test-namespace | Timeout: 1s
+✅ HTTPRoute successfully reconciled (Accepted: True, ResolvedRefs: True)
+✅ Gateways: gateways/gateway-public
+🔍 Verifying HTTPRoute reconciliation...
+📋 HTTPRoute: checkout-api-production-http-8080 | Namespace: test-namespace | Timeout: 1s
+✅ HTTPRoute successfully reconciled (Accepted: True, ResolvedRefs: True)
+✅ Gateways: gateways/gateway-internal
+🔍 Verifying HTTPRoute reconciliation...
+📋 HTTPRoute: checkout-api-production-http-8081 | Namespace: test-namespace | Timeout: 1s
+⚠️  HTTPRoute checkout-api-production-http-8081 not accepted by gateways/gateway-in-cluster yet (NoMatchingListenerHostname: no listener matches); it is served through the live gateway until the move completes
+✅ HTTPRoute successfully reconciled (Accepted: True, ResolvedRefs: True)
+✅ Gateways: gateways/gateway-internal
+EOF
+)
+  assert_equal "$output" "$expected"
+  expected=$(cat <<'EOF'
+np_scope_step_begin verify-httproute --title Verify HTTPRoute reconciliation (k-8-s-my-app-scope-123-internet-facing)
+np_scope_wait_heartbeat httproute-reconciliation 0 1 pending
+np_scope_output gateways [{"gateway":"gateways/gateway-public","accepted":"True","resolved_refs":"True"}]
+np_scope_consumes k8s-gateway:gateways/gateway-public
+np_scope_step_end 0
+np_scope_step_begin verify-internal-httproute --iteration 0 --title Verify HTTPRoute reconciliation (checkout-api-production-http-8080)
+np_scope_wait_heartbeat httproute-reconciliation 0 1 pending
+np_scope_output gateways [{"gateway":"gateways/gateway-internal","accepted":"True","resolved_refs":"True"}]
+np_scope_consumes k8s-gateway:gateways/gateway-internal
+np_scope_step_end 0
+np_scope_step_begin verify-internal-httproute --iteration 1 --title Verify HTTPRoute reconciliation (checkout-api-production-http-8081)
+np_scope_wait_heartbeat httproute-reconciliation 0 1 pending
+np_scope_output pending_gateway {"gateway":"gateways/gateway-in-cluster","conditions":[{"type":"Accepted","status":"False","reason":"NoMatchingListenerHostname","message":"no listener matches"},{"type":"ResolvedRefs","status":"True","reason":"ResolvedRefs","message":"Refs resolved"}],"accepted":{"type":"Accepted","status":"False","reason":"NoMatchingListenerHostname","message":"no listener matches"},"resolved":{"type":"ResolvedRefs","status":"True","reason":"ResolvedRefs","message":"Refs resolved"}}
+np_scope_output gateways [{"gateway":"gateways/gateway-internal","accepted":"True","resolved_refs":"True"}]
+np_scope_consumes k8s-gateway:gateways/gateway-internal
+np_scope_step_end 0
+np_scope_explain --title Verify networking --what HTTPRoute k-8-s-my-app-scope-123-internet-facing reconciled — DNS routing verified
+EOF
+)
+  assert_equal "$(cat "$TRACE_LOG")" "$expected"
 }
 
 @test "verify_http_route_reconciliation: without a pending move a rejected new gateway still fails" {
@@ -444,5 +565,31 @@ moving_route() {
   run_verify_routes
 
   [ "$status" -eq 1 ]
-  assert_contains "$output" "❌ HTTPRoute failed to reconcile on gateway gateways/gateway-in-cluster"
+  local expected
+  expected=$(cat <<'EOF'
+🔍 Verifying HTTPRoute reconciliation...
+📋 HTTPRoute: k-8-s-my-app-scope-123-internet-facing | Namespace: test-namespace | Timeout: 1s
+✅ HTTPRoute successfully reconciled (Accepted: True, ResolvedRefs: True)
+✅ Gateways: gateways/gateway-public
+🔍 Verifying HTTPRoute reconciliation...
+📋 HTTPRoute: checkout-api-production-http-8080 | Namespace: test-namespace | Timeout: 1s
+✅ HTTPRoute successfully reconciled (Accepted: True, ResolvedRefs: True)
+✅ Gateways: gateways/gateway-internal, gateways/gateway-in-cluster
+🔍 Verifying HTTPRoute reconciliation...
+📋 HTTPRoute: checkout-api-production-http-8081 | Namespace: test-namespace | Timeout: 1s
+❌ HTTPRoute failed to reconcile on gateway gateways/gateway-in-cluster
+❌ HTTPRoute not accepted by Gateway
+💡 Possible causes:
+   - Reason: NoMatchingListenerHostname
+   - Message: no listener matches
+📋 All conditions:
+   - Accepted: False (NoMatchingListenerHostname) - no listener matches
+   - ResolvedRefs: True (ResolvedRefs) - Refs resolved
+🔧 How to fix:
+   - Check Gateway configuration
+   - Verify the gateway gateways/gateway-in-cluster exists and allows routes from namespace test-namespace
+   - Verify HTTPRoute spec matches Gateway requirements
+EOF
+)
+  assert_equal "$output" "$expected"
 }

@@ -101,13 +101,11 @@ spec:
       sectionName: in-cluster-8080
   rules:
     - backendRefs:
-        # Blue deployment (old version)
         - group: ""
           kind: Service
           name: d-123456-789011
           port: 8080
           weight: 70
-        # Green deployment (new version)
         - group: ""
           kind: Service
           name: d-123456-789012
@@ -146,13 +144,11 @@ spec:
       sectionName: in-cluster-9090
   rules:
     - backendRefs:
-        # Blue deployment (old version)
         - group: ""
           kind: Service
           name: d-123456-789011-grpc-9090
           port: 9090
           weight: 70
-        # Green deployment (new version)
         - group: ""
           kind: Service
           name: d-123456-789012-grpc-9090
@@ -191,13 +187,11 @@ spec:
       sectionName: in-cluster-8083
   rules:
     - backendRefs:
-        # Blue deployment (old version)
         - group: ""
           kind: Service
           name: d-123456-789011-http-8083
           port: 8083
           weight: 70
-        # Green deployment (new version)
         - group: ""
           kind: Service
           name: d-123456-789012-http-8083

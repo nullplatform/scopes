@@ -169,7 +169,21 @@ teardown() {
   run bash "$PROJECT_ROOT/k8s/deployment/networking/gateway/route_traffic"
 
   [ "$status" -eq 0 ]
-  assert_contains "$output" "✅ All gateways exist: gateways/gateway-public, edge/partners"
+  local expected
+  expected=$(cat <<EOF
+🔍 Creating internet-facing ingress...
+📋 Scope: scope-123 | Deployment: deploy-456
+📋 Template: $BATS_TEST_TMPDIR/template.yaml
+📋 Output: $BATS_TEST_TMPDIR/ingress-scope-123-deploy-456.yaml
+📝 Building ingress template...
+✅ Ingress template created: $BATS_TEST_TMPDIR/ingress-scope-123-deploy-456.yaml
+🔍 Validating gateways referenced by the HTTPRoute...
+✅ Gateway 'gateways/gateway-public' exists
+✅ Gateway 'edge/partners' exists
+✅ All gateways exist: gateways/gateway-public, edge/partners
+EOF
+)
+  assert_equal "$output" "$expected"
   assert_equal "$(cat "$BATS_TEST_TMPDIR/kubectl.log")" "get gateway gateway-public -n gateways -o name
 get gateway partners -n edge -o name
 get service,httproute -n  -l nullplatform.io/stable-service=true,scope_id=scope-123 -o jsonpath={range .items[*]}{.kind}/{.metadata.name}{\"\\n\"}{end}"
@@ -226,7 +240,13 @@ get service,httproute -n  -l nullplatform.io/stable-service=true,scope_id=scope-
   run bash "$PROJECT_ROOT/k8s/deployment/networking/gateway/route_traffic"
 
   [ "$status" -eq 0 ]
-  [[ "$(cat "$BATS_TEST_TMPDIR/kubectl.log")" != *"delete"* ]] || false
+  local expected
+  expected=$(cat <<'EOF'
+get gateway gateway-public -n gateways -o name
+get service,httproute -n  -l nullplatform.io/stable-service=true,scope_id=scope-123 -o jsonpath={range .items[*]}{.kind}/{.metadata.name}{"\n"}{end}
+EOF
+)
+  assert_equal "$(cat "$BATS_TEST_TMPDIR/kubectl.log")" "$expected"
 }
 
 @test "route_traffic: only blue-green start and switch keep the previous service-to-service state" {

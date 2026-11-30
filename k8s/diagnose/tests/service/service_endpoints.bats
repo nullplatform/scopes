@@ -214,6 +214,6 @@ EOF2
   run bash -c "source '$BATS_TEST_DIRNAME/../../utils/diagnose_utils' && source '$BATS_TEST_DIRNAME/../../service/service_endpoints'"
 
   [ "$status" -eq 0 ]
-  [[ "$output" != *"checkout-api-production"* ]] || false
+  assert_equal "$output" $'\e[0;32m✓\e[0m Service my-svc: 1 ready endpoint(s)\n\e[0;32m✓\e[0m   - pod-1 -> 10.0.0.1:8080'
   assert_equal "$(jq -r '.status' "$SCRIPT_OUTPUT_FILE")" "success"
 }

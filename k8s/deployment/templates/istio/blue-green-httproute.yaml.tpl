@@ -118,13 +118,11 @@ spec:
 {{- template "s2s-previous-parents" (coll.Dict "s2s" $s2s "port" .main_http_port) }}
   rules:
     - backendRefs:
-        # Blue deployment (old version)
         - group: ""
           kind: Service
           name: {{ .names.blue_service }}
           port: {{ .main_http_port }}
           weight: {{ sub 100 .deployment.strategy_data.desired_switched_traffic }}
-        # Green deployment (new version)
         - group: ""
           kind: Service
           name: {{ .names.deployment }}
@@ -164,13 +162,11 @@ spec:
   {{- end }}
 {{- end }}
 {{- if $blue_svc_exists }}
-        # Blue deployment (old version)
         - group: ""
           kind: Service
           name: {{ .blue_service_name }}
           port: {{ .port }}
           weight: {{ sub 100 $.deployment.strategy_data.desired_switched_traffic }}
-        # Green deployment (new version)
         - group: ""
           kind: Service
           name: {{ .service_name }}
