@@ -59,6 +59,8 @@ Only the container-orchestration provider, `gateway.service_to_service.*`; env v
 
 The gateway namespace is the scope's `gateway_namespace`. `name_pattern` uses the [resource naming](resource-naming.md) engine with a 63-character budget and no id appended; once created, the name is kept even if the pattern changes.
 
+The scope form's **ADVANCED → In-cluster name** (`service_to_service_name`) overrides both; changing it renames the objects (the old ones go at finalize) and the deploy fails if another Service has that name.
+
 ## Failures
 
 | Condition | Result |
