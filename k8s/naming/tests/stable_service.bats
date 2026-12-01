@@ -95,7 +95,7 @@ EOF
 	[ "$status" -eq 1 ]
 	local expected
 	expected=$(cat <<'EOF'
-❌ Could not check the cluster for the scope's existing stable service name
+❌ Could not check the cluster for the scope's existing cluster-local URL name
 
 💡 Possible causes:
    - The cluster API server is unreachable
