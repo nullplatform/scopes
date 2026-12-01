@@ -30,6 +30,9 @@ if [[ -n "$METRIC" ]]; then
   export METRIC_NAME="$METRIC"
 fi
 
+TRAFFIC=$(echo "$CONTEXT" | jq -r '(.arguments.filters | objects | .traffic) // .arguments.traffic // empty')
+
 export PROM_URL
 export K8S_NAMESPACE
 export SCOPE_ID
+export TRAFFIC

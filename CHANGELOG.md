@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - k8s deployments with the istio service template always create a Service per additional HTTP and GRPC port
 - Fix: k8s deployments verify an HTTPRoute scope's routes whatever the DNS type; with `route53` they verified an Ingress and failed
 - k8s finalize fails, before deleting the previous deployment, if an HTTPRoute still sends it traffic
+- k8s HTTP metrics accept a `traffic` filter and group-by: `internal` (through the cluster-local URL) or `external`. Needs a logs controller that emits the `traffic` label
 
 ## [1.22.0] - 2026-11-27
 - k8s scopes can limit the visibility options of the create form with `VISIBILITY_OPTIONS` (default `public,internal`). With a single option, e.g. `template_env_vars = { VISIBILITY_OPTIONS = "internal" }` in `scope_definition`, the form hides the Visibility selector and new scopes get that option; the spec keeps accepting both values, so existing scopes stay valid. The render fails on an unknown value or on a `DEFAULT_VISIBILITY` it does not offer
