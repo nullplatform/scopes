@@ -2,6 +2,7 @@ include:
   - "$SERVICE_PATH/deployment/workflows/initial.yaml"
 configuration:
   INGRESS_TEMPLATE: "$BLUE_GREEN_INGRESS_PATH"
+  SERVICE_TO_SERVICE_KEEP_PREVIOUS: "true"
 trace:
   title: Blue/green deployment
   flavors: ["$K8S_FLAVOR", "$DNS_TYPE"]

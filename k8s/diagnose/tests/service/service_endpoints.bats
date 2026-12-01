@@ -199,3 +199,21 @@ EOF
   result=$(jq -r '.status' "$SCRIPT_OUTPUT_FILE")
   assert_equal "$result" "failed"
 }
+
+@test "service/service_endpoints: skips ExternalName services, which have no endpoints" {
+  echo '{"items":[{"metadata":{"name":"my-svc"},"spec":{"type":"ClusterIP"}},{"metadata":{"name":"checkout-api-production"},"spec":{"type":"ExternalName"}}]}' > "$SERVICES_FILE"
+  cat > "$ENDPOINTS_FILE" << 'EOF2'
+{
+  "items": [{
+    "metadata": {"name": "my-svc"},
+    "subsets": [{"addresses": [{"ip": "10.0.0.1", "targetRef": {"name": "pod-1"}}], "ports": [{"port": 8080}]}]
+  }]
+}
+EOF2
+
+  run bash -c "source '$BATS_TEST_DIRNAME/../../utils/diagnose_utils' && source '$BATS_TEST_DIRNAME/../../service/service_endpoints'"
+
+  [ "$status" -eq 0 ]
+  assert_equal "$output" $'\e[0;32m✓\e[0m Service my-svc: 1 ready endpoint(s)\n\e[0;32m✓\e[0m   - pod-1 -> 10.0.0.1:8080'
+  assert_equal "$(jq -r '.status' "$SCRIPT_OUTPUT_FILE")" "success"
+}
