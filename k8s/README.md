@@ -123,6 +123,19 @@ Every gateway the HTTPRoute references must exist before it is applied, and the 
 waits until each of them reports `Accepted` and `ResolvedRefs`. DNS records keep pointing at
 the main gateway only. The agent needs `get` on `gateways` in every namespace configured.
 
+#### Cluster-local URLs
+
+A scope on the Istio HTTPRoute templates can get a cluster-local URL,
+`{app}-{scope}.{namespace}.svc.cluster.local`, routed through a gateway with the scope's blue-green
+weights. Off by default; see `k8s/docs/service-to-service.md`.
+
+Configured only in the container-orchestration provider:
+
+| Property | Description |
+|----------|-------------|
+| `gateway.service_to_service.enabled` | Create the stable name (default `false`) |
+| `gateway.service_to_service.mode` | `shared` (the private gateway) or `dedicated` (`gateway-in-cluster`) |
+
 ### Deployment
 
 #### General
