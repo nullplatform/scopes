@@ -6,8 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
-- k8s scopes on Istio can get a stable in-cluster name, `{app}-{scope}.{namespace}.svc.cluster.local`, that follows the blue-green weights. Off by default: `gateway.service_to_service.enabled` in the container-orchestration provider. See `k8s/docs/service-to-service.md`
-- k8s scopes can set their in-cluster name in the scope form (ADVANCED → In-cluster name)
+- k8s scopes on Istio can get a cluster-local URL, `{app}-{scope}.{namespace}.svc.cluster.local`, that other apps in the cluster call with the blue-green weights. Off by default: `gateway.service_to_service.enabled` in the container-orchestration provider. See `k8s/docs/service-to-service.md`
+- k8s scopes can set the name of their cluster-local URL in the scope form (ADVANCED → Cluster-local URL name)
 - k8s deployments with the istio service template always create a Service per additional HTTP and GRPC port
 - Fix: k8s deployments verify an HTTPRoute scope's routes whatever the DNS type; with `route53` they verified an Ingress and failed
 - k8s finalize fails, before deleting the previous deployment, if an HTTPRoute still sends it traffic

@@ -25,7 +25,7 @@ verify_no_traffic_to_blue() {
   log error "❌ Routes still send traffic to the previous deployment $blue_id, which finalize would delete:"
   while IFS= read -r line; do log error "   - $line"; done <<< "$offending"
   log error "💡 Possible causes:"
-  log error "   - This finalize rendered the routes without some of them (e.g. service-to-service resolved off), so they were not moved to the new deployment"
+  log error "   - This finalize rendered the routes without some of them (e.g. cluster-local URLs turned off), so they were not moved to the new deployment"
   log error "🔧 How to fix:"
   log error "   • Check the scope's configuration and run finalize again"
   log error "   • Inspect them: kubectl get httproute -n $K8S_NAMESPACE -l scope_id=$SCOPE_ID -o yaml"

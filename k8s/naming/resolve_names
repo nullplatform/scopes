@@ -295,13 +295,13 @@ np_naming_stable_service() {
 		0)
 			existing="${existing%% *}"
 			if [ "$existing" != "$name" ]; then
-				log info "✅ Keeping the existing stable service name '$existing'" >&2
+				log info "✅ Keeping the existing cluster-local URL name '$existing'" >&2
 			fi
 			echo "$existing"
 			;;
 		2) echo "$name" ;;
 		*)
-			np_naming_discover_error "the scope's existing stable service name" "service"
+			np_naming_discover_error "the scope's existing cluster-local URL name" "service"
 			return 1
 			;;
 	esac

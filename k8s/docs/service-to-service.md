@@ -1,6 +1,6 @@
-# Service-to-service traffic
+# Cluster-local URLs
 
-A k8s scope on the Istio HTTPRoute templates can get a stable in-cluster name that other workloads call on the ports the application serves (HTTP, WebSocket and gRPC):
+A k8s scope on the Istio HTTPRoute templates can get a cluster-local URL that other apps in the cluster call on the ports the application serves (HTTP, WebSocket and gRPC):
 
 ```
 http://{app}-{scope}.{k8s namespace}.svc.cluster.local:{main_http_port}
@@ -34,7 +34,7 @@ In `shared` mode the gateway's in-cluster listeners only accept `*.svc.<cluster 
 
 ### Changing mode or gateway
 
-A deployment that changes `mode` or `gateway_name` moves the stable name without dropping calls:
+A deployment that changes `mode` or `gateway_name` moves the cluster-local URL without dropping calls:
 
 1. The internal routes are attached to both gateways (the live one only on listeners where it accepted them), and the ExternalName keeps pointing at the live gateway.
 2. After the apply, the deployment waits until the new gateway accepts every internal route (`SERVICE_TO_SERVICE_MOVE_TIMEOUT_SECONDS`, default 120), then points the ExternalName at it.
@@ -59,7 +59,7 @@ Only the container-orchestration provider, `gateway.service_to_service.*`; env v
 
 The gateway namespace is the scope's `gateway_namespace`. `name_pattern` uses the [resource naming](resource-naming.md) engine with a 63-character budget and no id appended; once created, the name is kept even if the pattern changes.
 
-The scope form's **ADVANCED → In-cluster name** (`service_to_service_name`) overrides both; changing it renames the objects (the old ones go at finalize) and the deploy fails if another Service has that name.
+The scope form's **ADVANCED → Cluster-local URL name** (`service_to_service_name`) overrides both; changing it renames the objects (the old ones go at finalize) and the deploy fails if another Service has that name.
 
 ## Failures
 
@@ -68,7 +68,7 @@ The scope form's **ADVANCED → In-cluster name** (`service_to_service_name`) ov
 | ALB ingress templates or `GATEWAY_TYPE=aro_cluster` | Deployment fails in build context |
 | A port is 443 or an Istio port (15000-15090) | Deployment fails in build context |
 | Gateway missing, or no listener for a port | Deployment fails before applying, listing what is missing |
-| A Service with the stable name exists and is not this scope's | Deployment fails; nothing is overwritten |
+| A Service with the URL's name exists and is not this scope's | Deployment fails; nothing is overwritten |
 | Disabled after being enabled, or a port removed | The objects no longer rendered keep serving the blue deployment during a blue-green and are deleted at finalize or rollback (at once on an initial deployment) |
 | Deployment deleted | Its objects are deleted, whether the feature is on or off |
 | The new gateway of a `mode` or `gateway_name` change rejects the internal routes (e.g. no listener matches the hostname) | The deployment completes with a warning and callers stay on the old gateway; fix the listeners and redeploy to finish the move |
@@ -89,4 +89,4 @@ kubectl delete svc,httproute -n <namespace> -l nullplatform.io/stable-service=tr
 ## Limits
 
 - Route ownership: the `base` chart (`gateway.inCluster.routeOwnership`, on by default, Kubernetes >= 1.30) rejects HTTPRoutes/GRPCRoutes that claim a `.svc` name of another namespace. With it off, any namespace allowed to create routes can take a scope's traffic.
-- No access control between workloads: any pod in the cluster can call any scope's stable name, as with a plain k8s Service. In `shared` mode the in-cluster routes are also reachable from the VPC through the private load balancer if its security group opens the ports. Restricting callers (e.g. an Istio `AuthorizationPolicy` on the gateway) is out of scope for this version.
+- No access control between apps: any pod in the cluster can call any scope's cluster-local URL, as with a plain k8s Service. In `shared` mode the in-cluster routes are also reachable from the VPC through the private load balancer if its security group opens the ports. Restricting callers (e.g. an Istio `AuthorizationPolicy` on the gateway) is out of scope for this version.

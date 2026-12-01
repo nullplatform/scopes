@@ -13,7 +13,7 @@ service_to_service_previous_gateway() {
   if ! service_json=$(kubectl get service "$stable_service" -n "$namespace" --ignore-not-found -o json 2>&1) \
     || ! routes=$(kubectl get httproute -n "$namespace" \
       -l "nullplatform.io/stable-service=true,scope_id=$scope_id" -o json 2>&1); then
-    log warn "⚠️  Could not read the live service-to-service objects; a gateway change, if any, is applied at once"
+    log warn "⚠️  Could not read the live cluster-local URL objects; a gateway change, if any, is applied at once"
     return 0
   fi
 
@@ -64,7 +64,7 @@ service_to_service_previous_gateway() {
       else . end')
 
   if [ "$(echo "$CONTEXT" | jq -r '.service_to_service.external_name // empty')" != "" ]; then
-    log info "📋 Service-to-service moves to gateway $(echo "$CONTEXT" | jq -r '.service_to_service | "\(.gateway_namespace)/\(.gateway_name)"'); the routes stay on the current one until it accepts them"
+    log info "📋 The cluster-local URL moves to gateway $(echo "$CONTEXT" | jq -r '.service_to_service | "\(.gateway_namespace)/\(.gateway_name)"'); the routes stay on the current one until it accepts them"
   fi
 }
 
@@ -107,7 +107,7 @@ service_to_service_finish_gateway_move() {
     return 0
   fi
 
-  np_scope_step_begin move-service-to-service-gateway --title "Move service-to-service to the new gateway"
+  np_scope_step_begin move-service-to-service-gateway --title "Move the cluster-local URL to the new gateway"
   log info "📝 Waiting for gateway $gateway_namespace/$gateway_name to accept the internal routes before moving $stable_service from $live_host"
 
   elapsed=0
