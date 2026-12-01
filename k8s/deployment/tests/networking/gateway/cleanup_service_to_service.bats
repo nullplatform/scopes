@@ -88,9 +88,9 @@ EOF
 )
   assert_equal "$(cat "$KUBECTL_LOG")" "$expected"
   expected=$(cat <<'EOF'
-⚠️  Service-to-service is off for this scope, but it still has: service/checkout-api-production httproute/checkout-api-production-http-8080
-📝 Removing service-to-service objects this scope no longer renders: service/checkout-api-production httproute/checkout-api-production-http-8080
-✅ Removed stale service-to-service objects: service/checkout-api-production httproute/checkout-api-production-http-8080
+⚠️  Cluster-local URLs are off for this scope, but it still has: service/checkout-api-production httproute/checkout-api-production-http-8080
+📝 Removing cluster-local URL objects this scope no longer renders: service/checkout-api-production httproute/checkout-api-production-http-8080
+✅ Removed stale cluster-local URL objects: service/checkout-api-production httproute/checkout-api-production-http-8080
 EOF
 )
   assert_equal "$output" "$expected"
@@ -104,8 +104,8 @@ EOF
   [ "$status" -eq 0 ]
   local expected
   expected=$(cat <<'EOF'
-📝 Removing service-to-service objects this scope no longer renders: httproute/checkout-api-production-http-9000
-✅ Removed stale service-to-service objects: httproute/checkout-api-production-http-9000
+📝 Removing cluster-local URL objects this scope no longer renders: httproute/checkout-api-production-http-9000
+✅ Removed stale cluster-local URL objects: httproute/checkout-api-production-http-9000
 EOF
 )
   assert_equal "$output" "$expected"
@@ -126,8 +126,8 @@ EOF
   [ "$status" -eq 0 ]
   local expected
   expected=$(cat <<'EOF'
-📝 Removing service-to-service objects this scope no longer renders: httproute/checkout-api-production-http-9090
-✅ Removed stale service-to-service objects: httproute/checkout-api-production-http-9090
+📝 Removing cluster-local URL objects this scope no longer renders: httproute/checkout-api-production-http-9090
+✅ Removed stale cluster-local URL objects: httproute/checkout-api-production-http-9090
 EOF
 )
   assert_equal "$output" "$expected"
@@ -147,7 +147,7 @@ EOF
   [ "$status" -eq 0 ]
   local expected
   expected=$(cat <<'EOF'
-⚠️  Could not list the scope's service-to-service objects, skipping their cleanup: Error from server (Forbidden): httproutes is forbidden
+⚠️  Could not list the scope's cluster-local URL objects, skipping their cleanup: Error from server (Forbidden): httproutes is forbidden
 EOF
 )
   assert_equal "$output" "$expected"
@@ -162,8 +162,8 @@ EOF
   [ "$status" -eq 1 ]
   local expected
   expected=$(cat <<'EOF'
-📝 Removing service-to-service objects this scope no longer renders: httproute/checkout-api-production-http-9000
-❌ Could not remove the stale service-to-service objects: Error from server (Forbidden): cannot delete
+📝 Removing cluster-local URL objects this scope no longer renders: httproute/checkout-api-production-http-9000
+❌ Could not remove the stale cluster-local URL objects: Error from server (Forbidden): cannot delete
 💡 Possible causes:
    - The cluster API server is unreachable
    - RBAC denies deleting services or httproutes in namespace 'apps'
@@ -184,12 +184,12 @@ EOF
   [ "$status" -eq 0 ]
   local expected
   expected=$(cat <<'EOF'
-📝 Removing service-to-service objects this scope no longer renders: httproute/checkout-api-production-http-9000
-✅ Removed stale service-to-service objects: httproute/checkout-api-production-http-9000
+📝 Removing cluster-local URL objects this scope no longer renders: httproute/checkout-api-production-http-9000
+✅ Removed stale cluster-local URL objects: httproute/checkout-api-production-http-9000
 EOF
 )
   assert_equal "$output" "$expected"
-  assert_equal "$(cat "$TRACE_LOG")" 'np_scope_step_begin remove-stale-service-to-service --title Remove stale service-to-service objects
+  assert_equal "$(cat "$TRACE_LOG")" 'np_scope_step_begin remove-stale-service-to-service --title Remove stale cluster-local URL objects
 np_scope_k8s_deleted apps httproute.gateway.networking.k8s.io "checkout-api-production-http-9000" deleted
 np_scope_step_end 0'
 }
@@ -212,8 +212,8 @@ np_scope_step_end 0'
   [ "$status" -eq 0 ]
   local expected
   expected=$(cat <<'EOF'
-📝 Removing service-to-service objects this scope no longer renders: service/checkout-api-production httproute/checkout-api-production-http-8080
-✅ Removed stale service-to-service objects: service/checkout-api-production httproute/checkout-api-production-http-8080
+📝 Removing cluster-local URL objects this scope no longer renders: service/checkout-api-production httproute/checkout-api-production-http-8080
+✅ Removed stale cluster-local URL objects: service/checkout-api-production httproute/checkout-api-production-http-8080
 EOF
 )
   assert_equal "$output" "$expected"
@@ -243,7 +243,7 @@ EOF
   assert_equal "$(cat "$KUBECTL_LOG")" 'get service,httproute -n apps -l nullplatform.io/stable-service=true,scope_id=123 -o jsonpath={range .items[*]}{.kind}/{.metadata.name}{"\n"}{end}'
   local expected
   expected=$(cat <<'EOF'
-⚠️  Service-to-service is off for this scope, but it still has: service/checkout-api-production httproute/checkout-api-production-http-8080
+⚠️  Cluster-local URLs are off for this scope, but it still has: service/checkout-api-production httproute/checkout-api-production-http-8080
 📋 Keeping service/checkout-api-production httproute/checkout-api-production-http-8080 until finalize or rollback, the previous deployment still serves through them
 EOF
 )
@@ -270,8 +270,8 @@ EOF
   [ "$status" -eq 0 ]
   local expected
   expected=$(cat <<'EOF'
-📝 Removing service-to-service objects this scope no longer renders: service/checkout-api-production httproute/checkout-api-production-http-8080 httproute/checkout-api-production-http-8081
-✅ Removed stale service-to-service objects: service/checkout-api-production httproute/checkout-api-production-http-8080 httproute/checkout-api-production-http-8081
+📝 Removing cluster-local URL objects this scope no longer renders: service/checkout-api-production httproute/checkout-api-production-http-8080 httproute/checkout-api-production-http-8081
+✅ Removed stale cluster-local URL objects: service/checkout-api-production httproute/checkout-api-production-http-8080 httproute/checkout-api-production-http-8081
 EOF
 )
   assert_equal "$output" "$expected"

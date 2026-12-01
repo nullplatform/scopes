@@ -217,7 +217,7 @@ for INTERNAL_ROUTE in $(echo "$CONTEXT" | jq -r '
     else empty end'); do
     if [ -n "${SERVICE_TO_SERVICE_MOVE_PENDING_GATEWAY:-}" ] \
       && ! kubectl get httproute "$INTERNAL_ROUTE" -n "$K8S_NAMESPACE" -o name >/dev/null 2>&1; then
-        log warn "⚠️  HTTPRoute $INTERNAL_ROUTE is not rendered while service-to-service stays on its live gateway"
+        log warn "⚠️  HTTPRoute $INTERNAL_ROUTE is not rendered while the cluster-local URL stays on its live gateway"
         continue
     fi
     VERIFY_PENDING_GATEWAY="${SERVICE_TO_SERVICE_MOVE_PENDING_GATEWAY:-}" \

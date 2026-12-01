@@ -141,7 +141,7 @@ JSON
   run service_to_service_previous_gateway
 
   [ "$status" -eq 0 ]
-  assert_equal "$output" '⚠️  Could not read the live service-to-service objects; a gateway change, if any, is applied at once'
+  assert_equal "$output" '⚠️  Could not read the live cluster-local URL objects; a gateway change, if any, is applied at once'
 }
 
 @test "gateway move: finish does nothing when the ExternalName already points at the gateway" {

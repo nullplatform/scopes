@@ -109,8 +109,8 @@ steps:
         DEPLOYMENT: green
   - name: remove service-to-service objects
     trace:
-      title: Remove service-to-service objects
-      description: Deletes the scope's stable in-cluster name and its internal routes, if any are left.
+      title: Remove cluster-local URL objects
+      description: Deletes the scope's cluster-local URL and its internal routes, if any are left.
     type: script
     file: "$SERVICE_PATH/deployment/networking/gateway/cleanup_service_to_service"
     configuration:
