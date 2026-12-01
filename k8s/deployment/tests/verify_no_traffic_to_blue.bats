@@ -50,7 +50,7 @@ JSON
 ❌ Routes still send traffic to the previous deployment 1, which finalize would delete:
    - app-scope-http-8081 → d-123-1-http-8081 (weight 50)
 💡 Possible causes:
-   - This finalize rendered the routes without some of them (e.g. service-to-service resolved off), so they were not moved to the new deployment
+   - This finalize rendered the routes without some of them (e.g. cluster-local URLs turned off), so they were not moved to the new deployment
 🔧 How to fix:
    • Check the scope's configuration and run finalize again
    • Inspect them: kubectl get httproute -n apps -l scope_id=123 -o yaml

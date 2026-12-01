@@ -84,9 +84,9 @@ validate_service_to_service() {
   scope_id=$(echo "$CONTEXT" | jq -r '.scope.id | tostring')
   fqdn=$(echo "$CONTEXT" | jq -r '.service_to_service.hostnames[0]')
 
-  log debug "🔍 Validating service-to-service routing for $fqdn..."
+  log debug "🔍 Validating cluster-local URL routing for $fqdn..."
 
-  np_scope_step_begin validate-service-to-service --title "Validate service-to-service routing"
+  np_scope_step_begin validate-service-to-service --title "Validate cluster-local URL routing"
   np_scope_input service_to_service "$(echo "$CONTEXT" | jq -c '.service_to_service | {mode, gateway: "\(.gateway_namespace)/\(.gateway_name)", ports, hostnames}')"
 
   gateway_status=0
@@ -124,7 +124,7 @@ validate_service_to_service() {
   if [ "${#missing_listeners[@]}" -gt 0 ]; then
     log error "❌ Gateway '$gateway_namespace/$gateway_name' has no listener for the scope's HTTP/gRPC ports: ${missing_listeners[*]}"
     log error "💡 Possible causes:"
-    log error "   - Clients call the stable name on the ports the application serves, and the gateway only listens on its configured in-cluster ports"
+    log error "   - Clients call the cluster-local URL on the ports the application serves, and the gateway only listens on its configured in-cluster ports"
     log error "🔧 How to fix:"
     log error "   - Add the ports to gateway.inCluster.ports (base chart) or gateway_in_cluster_ports (base tofu module)"
     log error "   - Or serve on a port the gateway already listens on: kubectl get gateway $gateway_name -n $gateway_namespace -o jsonpath='{.spec.listeners[*].name}'"
@@ -149,27 +149,27 @@ validate_service_to_service() {
     owner=$(echo "$service_json" | jq -r '.metadata.labels.scope_id // ""')
     managed=$(echo "$service_json" | jq -r '.metadata.labels["nullplatform.io/stable-service"] // ""')
     if [ "$owner" != "$scope_id" ] || [ "$managed" != "true" ]; then
-      log error "❌ Service '$namespace/$stable' already exists and is not this scope's stable service"
+      log error "❌ Service '$namespace/$stable' already exists and is not this scope's cluster-local URL Service"
       log error "💡 Possible causes:"
       if [ -n "$(echo "$CONTEXT" | jq -r '.scope.capabilities.service_to_service_name // ""')" ]; then
-        log error "   - The scope's In-cluster name '$stable' is already taken in this Kubernetes namespace${owner:+, by scope_id=$owner}"
+        log error "   - The scope's Cluster-local URL name '$stable' is already taken in this Kubernetes namespace${owner:+, by scope_id=$owner}"
         log error "   - A Service with this name was created outside nullplatform"
         log error "🔧 How to fix:"
-        log error "   - Choose another In-cluster name in the scope's ADVANCED settings, or clear it to use the default"
+        log error "   - Choose another Cluster-local URL name in the scope's ADVANCED settings, or clear it to use the default"
       else
         log error "   - Another scope renders the same name (same application and scope slugs in this Kubernetes namespace)${owner:+; it belongs to scope_id=$owner}"
         log error "   - A Service with this name was created outside nullplatform"
         log error "🔧 How to fix:"
-        log error "   - Set an In-cluster name in the scope's ADVANCED settings, or a gateway.service_to_service.name_pattern unique in namespace '$namespace'"
+        log error "   - Set a Cluster-local URL name in the scope's ADVANCED settings, or a gateway.service_to_service.name_pattern unique in namespace '$namespace'"
       fi
       log error "   - Or rename or delete the existing Service: kubectl get service $stable -n $namespace --show-labels"
       fail_gateway_validation StableServiceNameTaken "Service $namespace/$stable already exists"
     fi
   fi
 
-  log info "✅ Service-to-service routing ready: $fqdn through $gateway_namespace/$gateway_name"
+  log info "✅ Cluster-local URL ready: $fqdn through $gateway_namespace/$gateway_name"
 
-  np_scope_explain --title "Validate service-to-service routing" --what "$fqdn routes through $gateway_namespace/$gateway_name"
+  np_scope_explain --title "Validate cluster-local URL routing" --what "$fqdn routes through $gateway_namespace/$gateway_name"
   np_scope_step_end 0
 }
 

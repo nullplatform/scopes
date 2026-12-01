@@ -227,7 +227,7 @@
                   },
                   {
                      "type":"Category",
-                     "label":"In-cluster name",
+                     "label":"Cluster-local URL name",
                      "elements":[
                         {
                            "type":"Control",
@@ -707,10 +707,10 @@
          },
          "service_to_service_name":{
             "type":"string",
-            "title":"In-cluster name",
+            "title":"Cluster-local URL name",
             "pattern":"^[a-z]([-a-z0-9]*[a-z0-9])?$",
             "maxLength":63,
-            "description":"Name other workloads call in the cluster. Empty: {app}-{scope}, or the provider's name_pattern. Changing it is on you: clients of the old name stop resolving, and the deploy fails if a Service with this name already exists in the namespace."
+            "description":"Name the scope's cluster-local URL starts with ({name}.{namespace}.svc.cluster.local). Empty: {app}-{scope}, or the provider's URL name pattern. Changing it is on you: clients of the old URL stop resolving, and the deploy fails if a Service with this name already exists in the namespace."
          },
          "continuous_delivery":{
             "type":"object",

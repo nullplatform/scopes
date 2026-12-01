@@ -91,8 +91,8 @@ EOF
 🔍 Validating gateways referenced by the HTTPRoute...
 ✅ Gateway 'gateways/gateway-internal' exists
 ✅ All gateways exist: gateways/gateway-internal
-🔍 Validating service-to-service routing for checkout-api-production.apps.svc.cluster.local...
-✅ Service-to-service routing ready: checkout-api-production.apps.svc.cluster.local through gateways/gateway-internal
+🔍 Validating cluster-local URL routing for checkout-api-production.apps.svc.cluster.local...
+✅ Cluster-local URL ready: checkout-api-production.apps.svc.cluster.local through gateways/gateway-internal
 EOF
 )
   assert_equal "$output" "$expected"
@@ -116,8 +116,8 @@ EOF
 🔍 Validating gateways referenced by the HTTPRoute...
 ✅ Gateway 'gateways/gateway-internal' exists
 ✅ All gateways exist: gateways/gateway-internal
-🔍 Validating service-to-service routing for checkout-api-production.apps.svc.cluster.local...
-✅ Service-to-service routing ready: checkout-api-production.apps.svc.cluster.local through gateways/gateway-internal
+🔍 Validating cluster-local URL routing for checkout-api-production.apps.svc.cluster.local...
+✅ Cluster-local URL ready: checkout-api-production.apps.svc.cluster.local through gateways/gateway-internal
 EOF
 )
   assert_equal "$output" "$expected"
@@ -134,10 +134,10 @@ EOF
 🔍 Validating gateways referenced by the HTTPRoute...
 ✅ Gateway 'gateways/gateway-internal' exists
 ✅ All gateways exist: gateways/gateway-internal
-🔍 Validating service-to-service routing for checkout-api-production.apps.svc.cluster.local...
+🔍 Validating cluster-local URL routing for checkout-api-production.apps.svc.cluster.local...
 ❌ Gateway 'gateways/gateway-internal' has no listener for the scope's HTTP/gRPC ports: in-cluster-8080 in-cluster-8081
 💡 Possible causes:
-   - Clients call the stable name on the ports the application serves, and the gateway only listens on its configured in-cluster ports
+   - Clients call the cluster-local URL on the ports the application serves, and the gateway only listens on its configured in-cluster ports
 🔧 How to fix:
    - Add the ports to gateway.inCluster.ports (base chart) or gateway_in_cluster_ports (base tofu module)
    - Or serve on a port the gateway already listens on: kubectl get gateway gateway-internal -n gateways -o jsonpath='{.spec.listeners[*].name}'
@@ -164,8 +164,8 @@ EOF
 🔍 Validating gateways referenced by the HTTPRoute...
 ✅ Gateway 'gateways/gateway-internal' exists
 ✅ All gateways exist: gateways/gateway-internal
-🔍 Validating service-to-service routing for checkout-api-production.apps.svc.cluster.local...
-✅ Service-to-service routing ready: checkout-api-production.apps.svc.cluster.local through gateways/gateway-internal
+🔍 Validating cluster-local URL routing for checkout-api-production.apps.svc.cluster.local...
+✅ Cluster-local URL ready: checkout-api-production.apps.svc.cluster.local through gateways/gateway-internal
 EOF
 )
   assert_equal "$output" "$expected"
@@ -183,7 +183,7 @@ EOF
 🔍 Validating gateways referenced by the HTTPRoute...
 ✅ Gateway 'gateways/gateway-internal' exists
 ✅ All gateways exist: gateways/gateway-internal
-🔍 Validating service-to-service routing for checkout-api-production.apps.svc.cluster.local...
+🔍 Validating cluster-local URL routing for checkout-api-production.apps.svc.cluster.local...
 ❌ In-cluster gateway 'gateways/gateway-in-cluster' not found
 💡 Possible causes:
    - The in-cluster gateway is not installed (gateway.inCluster in the base chart, gateway_in_cluster_enabled in the base tofu module)
@@ -207,7 +207,7 @@ EOF
 🔍 Validating gateways referenced by the HTTPRoute...
 ✅ Gateway 'gateways/gateway-internal' exists
 ✅ All gateways exist: gateways/gateway-internal
-🔍 Validating service-to-service routing for checkout-api-production.apps.svc.cluster.local...
+🔍 Validating cluster-local URL routing for checkout-api-production.apps.svc.cluster.local...
 ❌ Could not check gateway 'gateways/gateway-internal': Error from server (Forbidden): gateways.gateway.networking.k8s.io "gateway-internal" is forbidden
 💡 Possible causes:
    - The cluster API server is unreachable
@@ -230,13 +230,13 @@ EOF
 🔍 Validating gateways referenced by the HTTPRoute...
 ✅ Gateway 'gateways/gateway-internal' exists
 ✅ All gateways exist: gateways/gateway-internal
-🔍 Validating service-to-service routing for checkout-api-production.apps.svc.cluster.local...
-❌ Service 'apps/checkout-api-production' already exists and is not this scope's stable service
+🔍 Validating cluster-local URL routing for checkout-api-production.apps.svc.cluster.local...
+❌ Service 'apps/checkout-api-production' already exists and is not this scope's cluster-local URL Service
 💡 Possible causes:
    - Another scope renders the same name (same application and scope slugs in this Kubernetes namespace); it belongs to scope_id=999
    - A Service with this name was created outside nullplatform
 🔧 How to fix:
-   - Set an In-cluster name in the scope's ADVANCED settings, or a gateway.service_to_service.name_pattern unique in namespace 'apps'
+   - Set a Cluster-local URL name in the scope's ADVANCED settings, or a gateway.service_to_service.name_pattern unique in namespace 'apps'
    - Or rename or delete the existing Service: kubectl get service checkout-api-production -n apps --show-labels
 EOF
 )
@@ -254,13 +254,13 @@ EOF
 🔍 Validating gateways referenced by the HTTPRoute...
 ✅ Gateway 'gateways/gateway-internal' exists
 ✅ All gateways exist: gateways/gateway-internal
-🔍 Validating service-to-service routing for checkout-api-production.apps.svc.cluster.local...
-❌ Service 'apps/checkout-api-production' already exists and is not this scope's stable service
+🔍 Validating cluster-local URL routing for checkout-api-production.apps.svc.cluster.local...
+❌ Service 'apps/checkout-api-production' already exists and is not this scope's cluster-local URL Service
 💡 Possible causes:
    - Another scope renders the same name (same application and scope slugs in this Kubernetes namespace)
    - A Service with this name was created outside nullplatform
 🔧 How to fix:
-   - Set an In-cluster name in the scope's ADVANCED settings, or a gateway.service_to_service.name_pattern unique in namespace 'apps'
+   - Set a Cluster-local URL name in the scope's ADVANCED settings, or a gateway.service_to_service.name_pattern unique in namespace 'apps'
    - Or rename or delete the existing Service: kubectl get service checkout-api-production -n apps --show-labels
 EOF
 )
@@ -278,7 +278,7 @@ EOF
 🔍 Validating gateways referenced by the HTTPRoute...
 ✅ Gateway 'gateways/gateway-internal' exists
 ✅ All gateways exist: gateways/gateway-internal
-🔍 Validating service-to-service routing for checkout-api-production.apps.svc.cluster.local...
+🔍 Validating cluster-local URL routing for checkout-api-production.apps.svc.cluster.local...
 ❌ Could not check service 'apps/checkout-api-production': Error from server (Forbidden): services "checkout-api-production" is forbidden
 💡 Possible causes:
    - The cluster API server is unreachable
@@ -301,8 +301,8 @@ EOF
 🔍 Validating gateways referenced by the HTTPRoute...
 ✅ Gateway 'gateways/gateway-internal' exists
 ✅ All gateways exist: gateways/gateway-internal
-🔍 Validating service-to-service routing for checkout-api-production.apps.svc.cluster.local...
-✅ Service-to-service routing ready: checkout-api-production.apps.svc.cluster.local through gateways/gateway-internal
+🔍 Validating cluster-local URL routing for checkout-api-production.apps.svc.cluster.local...
+✅ Cluster-local URL ready: checkout-api-production.apps.svc.cluster.local through gateways/gateway-internal
 EOF
 )
   assert_equal "$output" "$expected"
@@ -312,10 +312,10 @@ np_scope_input gateways [{"name":"gateway-internal","namespace":"gateways"}]
 np_scope_consumes k8s-gateway:gateways/gateway-internal
 np_scope_explain --title Validate gateways for private scope --what All gateways exist: gateways/gateway-internal
 np_scope_step_end 0
-np_scope_step_begin validate-service-to-service --title Validate service-to-service routing
+np_scope_step_begin validate-service-to-service --title Validate cluster-local URL routing
 np_scope_input service_to_service {"mode":"shared","gateway":"gateways/gateway-internal","ports":[8080,8081],"hostnames":["checkout-api-production.apps.svc.cluster.local"]}
 np_scope_consumes k8s-gateway:gateways/gateway-internal
-np_scope_explain --title Validate service-to-service routing --what checkout-api-production.apps.svc.cluster.local routes through gateways/gateway-internal
+np_scope_explain --title Validate cluster-local URL routing --what checkout-api-production.apps.svc.cluster.local routes through gateways/gateway-internal
 np_scope_step_end 0
 EOF
 )
@@ -334,10 +334,10 @@ EOF
 🔍 Validating gateways referenced by the HTTPRoute...
 ✅ Gateway 'gateways/gateway-internal' exists
 ✅ All gateways exist: gateways/gateway-internal
-🔍 Validating service-to-service routing for checkout-api-production.apps.svc.cluster.local...
+🔍 Validating cluster-local URL routing for checkout-api-production.apps.svc.cluster.local...
 ❌ Gateway 'gateways/gateway-internal' has no listener for the scope's HTTP/gRPC ports: in-cluster-8080 in-cluster-8081
 💡 Possible causes:
-   - Clients call the stable name on the ports the application serves, and the gateway only listens on its configured in-cluster ports
+   - Clients call the cluster-local URL on the ports the application serves, and the gateway only listens on its configured in-cluster ports
 🔧 How to fix:
    - Add the ports to gateway.inCluster.ports (base chart) or gateway_in_cluster_ports (base tofu module)
    - Or serve on a port the gateway already listens on: kubectl get gateway gateway-internal -n gateways -o jsonpath='{.spec.listeners[*].name}'
@@ -350,7 +350,7 @@ np_scope_input gateways [{"name":"gateway-internal","namespace":"gateways"}]
 np_scope_consumes k8s-gateway:gateways/gateway-internal
 np_scope_explain --title Validate gateways for private scope --what All gateways exist: gateways/gateway-internal
 np_scope_step_end 0
-np_scope_step_begin validate-service-to-service --title Validate service-to-service routing
+np_scope_step_begin validate-service-to-service --title Validate cluster-local URL routing
 np_scope_input service_to_service {"mode":"shared","gateway":"gateways/gateway-internal","ports":[8080,8081],"hostnames":["checkout-api-production.apps.svc.cluster.local"]}
 np_scope_consumes k8s-gateway:gateways/gateway-internal
 np_scope_output missing_listeners ["in-cluster-8080","in-cluster-8081"]
@@ -373,13 +373,13 @@ EOF
 🔍 Validating gateways referenced by the HTTPRoute...
 ✅ Gateway 'gateways/gateway-internal' exists
 ✅ All gateways exist: gateways/gateway-internal
-🔍 Validating service-to-service routing for checkout-api-production.apps.svc.cluster.local...
-❌ Service 'apps/checkout-api-production' already exists and is not this scope's stable service
+🔍 Validating cluster-local URL routing for checkout-api-production.apps.svc.cluster.local...
+❌ Service 'apps/checkout-api-production' already exists and is not this scope's cluster-local URL Service
 💡 Possible causes:
    - Another scope renders the same name (same application and scope slugs in this Kubernetes namespace); it belongs to scope_id=999
    - A Service with this name was created outside nullplatform
 🔧 How to fix:
-   - Set an In-cluster name in the scope's ADVANCED settings, or a gateway.service_to_service.name_pattern unique in namespace 'apps'
+   - Set a Cluster-local URL name in the scope's ADVANCED settings, or a gateway.service_to_service.name_pattern unique in namespace 'apps'
    - Or rename or delete the existing Service: kubectl get service checkout-api-production -n apps --show-labels
 EOF
 )
@@ -390,7 +390,7 @@ np_scope_input gateways [{"name":"gateway-internal","namespace":"gateways"}]
 np_scope_consumes k8s-gateway:gateways/gateway-internal
 np_scope_explain --title Validate gateways for private scope --what All gateways exist: gateways/gateway-internal
 np_scope_step_end 0
-np_scope_step_begin validate-service-to-service --title Validate service-to-service routing
+np_scope_step_begin validate-service-to-service --title Validate cluster-local URL routing
 np_scope_input service_to_service {"mode":"shared","gateway":"gateways/gateway-internal","ports":[8080,8081],"hostnames":["checkout-api-production.apps.svc.cluster.local"]}
 np_scope_consumes k8s-gateway:gateways/gateway-internal
 np_scope_failure StableServiceNameTaken
@@ -400,7 +400,7 @@ EOF
   assert_equal "$(cat "$TRACE_LOG")" "$expected"
 }
 
-@test "service_to_service: a custom In-cluster name taken by a Service outside nullplatform fails with a hint to pick another" {
+@test "service_to_service: a custom Cluster-local URL name taken by a Service outside nullplatform fails with a hint to pick another" {
   export STABLE_SERVICE_FIXTURE="foreign"
   export CONTEXT=$(echo "$CONTEXT" | jq '.scope.capabilities.service_to_service_name = "checkout" | .names.stable_service = "checkout" | .service_to_service.hostnames = ["checkout.apps.svc.cluster.local"]')
 
@@ -412,13 +412,13 @@ EOF
 🔍 Validating gateways referenced by the HTTPRoute...
 ✅ Gateway 'gateways/gateway-internal' exists
 ✅ All gateways exist: gateways/gateway-internal
-🔍 Validating service-to-service routing for checkout.apps.svc.cluster.local...
-❌ Service 'apps/checkout' already exists and is not this scope's stable service
+🔍 Validating cluster-local URL routing for checkout.apps.svc.cluster.local...
+❌ Service 'apps/checkout' already exists and is not this scope's cluster-local URL Service
 💡 Possible causes:
-   - The scope's In-cluster name 'checkout' is already taken in this Kubernetes namespace
+   - The scope's Cluster-local URL name 'checkout' is already taken in this Kubernetes namespace
    - A Service with this name was created outside nullplatform
 🔧 How to fix:
-   - Choose another In-cluster name in the scope's ADVANCED settings, or clear it to use the default
+   - Choose another Cluster-local URL name in the scope's ADVANCED settings, or clear it to use the default
    - Or rename or delete the existing Service: kubectl get service checkout -n apps --show-labels
 EOF
 )
