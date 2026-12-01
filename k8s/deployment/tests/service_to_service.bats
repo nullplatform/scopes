@@ -55,7 +55,7 @@ setup() {
   [ "$status" -eq 1 ]
   local expected
   expected=$(cat <<'EOF'
-❌ service_to_service needs the Istio gateway ingress templates, but this scope uses: $SERVICE_PATH/deployment/templates/initial-ingress.yaml.tpl
+❌ Cluster-local URLs need the Istio gateway ingress templates, but this scope uses: $SERVICE_PATH/deployment/templates/initial-ingress.yaml.tpl
 
 💡 Possible causes:
    - The scope is exposed through a load balancer Ingress (e.g. ALB), which has no Gateway API HTTPRoute to share its traffic split with
@@ -76,7 +76,7 @@ EOF
   [ "$status" -eq 1 ]
   local expected
   expected=$(cat <<'EOF'
-❌ service_to_service needs the Istio gateway ingress templates, but this scope uses: $SERVICE_PATH/deployment/templates/blue-green-ingress.yaml.tpl
+❌ Cluster-local URLs need the Istio gateway ingress templates, but this scope uses: $SERVICE_PATH/deployment/templates/blue-green-ingress.yaml.tpl
 
 💡 Possible causes:
    - The scope is exposed through a load balancer Ingress (e.g. ALB), which has no Gateway API HTTPRoute to share its traffic split with
@@ -96,10 +96,10 @@ EOF
   [ "$status" -eq 1 ]
   local expected
   expected=$(cat <<'EOF'
-❌ service_to_service is not supported with GATEWAY_TYPE 'aro_cluster'
+❌ Cluster-local URLs are not supported with GATEWAY_TYPE 'aro_cluster'
 
 💡 Possible causes:
-   - ARO scopes receive traffic through OpenShift Routes, not an Istio gateway, so there is no gateway to route in-cluster calls through
+   - ARO scopes receive traffic through OpenShift Routes, not an Istio gateway, so there is no gateway to route calls from inside the cluster through
 🔧 How to fix:
    • Disable gateway.service_to_service.enabled in the container-orchestration provider
 EOF
@@ -116,7 +116,7 @@ EOF
   [ "$status" -eq 1 ]
   local expected
   expected=$(cat <<'EOF'
-❌ service_to_service cannot expose port(s) 15021, 443, 15090: the gateway reserves them
+❌ Cluster-local URLs cannot use port(s) 15021, 443, 15090: the gateway reserves them
 
 💡 Possible causes:
    - 443 and Istio's own ports (15000-15090) cannot be in-cluster gateway listeners
@@ -168,7 +168,7 @@ EOF
 🔍 main_http_port resolved to 8080
 🔍 main_traffic_manager_port resolved to 80
 🔍 prestop_sleep_mode resolved to exec
-❌ service_to_service needs the Istio gateway ingress templates, but this scope uses: $SERVICE_PATH/deployment/templates/initial-ingress.yaml.tpl
+❌ Cluster-local URLs need the Istio gateway ingress templates, but this scope uses: $SERVICE_PATH/deployment/templates/initial-ingress.yaml.tpl
 
 💡 Possible causes:
    - The scope is exposed through a load balancer Ingress (e.g. ALB), which has no Gateway API HTTPRoute to share its traffic split with
