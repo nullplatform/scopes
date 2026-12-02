@@ -677,3 +677,54 @@ recording_aws() {
   assert_contains "$output" "📋 IAM mode is gke, skipping role creation: grant roles to the service account through Workload Identity"
   assert_empty "$(cat "$AWS_LOG" 2>/dev/null)"
 }
+
+@test "create_role: the role is created under /nullplatform/custom-scopes/ when IAM.PATH is not set" {
+  recording_aws
+  export IAM='{"ENABLED": "true", "PREFIX": "test-prefix", "ROLE": {"POLICIES": []}}'
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "0"
+  assert_contains "$(grep "iam create-role" "$AWS_LOG")" "--path /nullplatform/custom-scopes/ "
+}
+
+@test "create_role: the role is created under IAM.PATH in irsa and pod_identity modes" {
+  recording_aws
+  for mode in irsa pod_identity; do
+    for role_path in /nullplatform/apps/ / "/$(printf 'a%.0s' $(seq 510))/"; do
+      : > "$AWS_LOG"
+      export IAM="$(jq -nc --arg mode "$mode" --arg path "$role_path" '{ENABLED: "true", PREFIX: "test-prefix", MODE: $mode, PATH: $path, ROLE: {POLICIES: []}}')"
+
+      run bash -c 'source "$SCRIPT"'
+
+      assert_equal "$status" "0"
+      assert_contains "$(grep "iam create-role" "$AWS_LOG")" "--path $role_path "
+    done
+  done
+}
+
+@test "create_role: an invalid IAM.PATH fails before creating anything" {
+  recording_aws
+  for path_json in '""' '"nullplatform/apps/"' '"/nullplatform/apps"' '"/null platform/"' '"/nullplatform/\n/apps/"' "\"/$(printf 'a%.0s' $(seq 511))/\"" 'null'; do
+    : > "$AWS_LOG"
+    export IAM="{\"ENABLED\": \"true\", \"PREFIX\": \"test-prefix\", \"PATH\": $path_json, \"ROLE\": {\"POLICIES\": []}}"
+
+    run bash -c 'source "$SCRIPT"'
+
+    assert_equal "$status" "1"
+    assert_contains "$output" "❌ Invalid IAM role path '$(jq -rn "$path_json")'"
+    assert_contains "$output" "• Set IAM.PATH to a path that starts and ends with /, e.g. /nullplatform/apps/, or remove it to use /nullplatform/custom-scopes/"
+    assert_empty "$(cat "$AWS_LOG")"
+  done
+}
+
+@test "create_role: gke ignores IAM.PATH, even an invalid one" {
+  recording_aws
+  export IAM='{"ENABLED": "true", "MODE": "gke", "PATH": "not-a-path"}'
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "📋 IAM mode is gke, skipping role creation"
+  assert_empty "$(cat "$AWS_LOG" 2>/dev/null)"
+}
