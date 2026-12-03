@@ -87,7 +87,14 @@ while IFS= read -r TEMPLATE_FILE; do
        [[ -n "$TRACE_STEP_KEY" ]] && np_scope_step_begin "$TRACE_STEP_KEY"
      fi
 
-     if KUBECTL_OUT=$(kubectl "$ACTION" -f "$TEMPLATE_FILE" $DELETE_FLAGS 2>&1); then
+     # Secret manifests are applied server-side. The workflow is the only writer
+     # of these objects, so it takes over any field.
+     APPLY_FLAGS=""
+     if [[ "$ACTION" == "apply" ]] && [[ "$FILENAME" == secret-* ]]; then
+       APPLY_FLAGS="--server-side --force-conflicts"
+     fi
+
+     if KUBECTL_OUT=$(kubectl "$ACTION" -f "$TEMPLATE_FILE" $DELETE_FLAGS $APPLY_FLAGS 2>&1); then
        [[ -n "$KUBECTL_OUT" ]] && echo "$KUBECTL_OUT"
        [[ -n "$TRACE_STEP_KEY" ]] && command -v np_scope_step_end >/dev/null 2>&1 && np_scope_step_end 0
        if [[ "$ACTION" == "apply" ]] && command -v np_scope_k8s_applied >/dev/null 2>&1; then
