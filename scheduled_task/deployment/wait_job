@@ -15,6 +15,16 @@ if [[ "$CRON" != "run-once" ]]; then
   exit 0
 fi
 
+# The template names the Job .names.cronjob, whatever the naming strategy.
+JOB=$(echo "$CONTEXT" | jq -r '.names.cronjob // empty')
+if [[ -z "$JOB" ]]; then
+  np_scope_failure JobNameMissing
+  log error "❌ CONTEXT has no names.cronjob: cannot tell which Job to wait for"
+  log error "🔧 How to fix:"
+  log error "   • Re-run the deployment: the build context step resolves the names this step reads"
+  exit 1
+fi
+
 K8S_NAMESPACE=$(echo "$CONTEXT" | jq -r --arg default "${K8S_NAMESPACE:-nullplatform}" '
   .providers["container-orchestration"].cluster.namespace // $default
 ')
@@ -24,13 +34,6 @@ SCOPE_ID=$(echo "$CONTEXT" | jq -r '.scope.id')
 # Find the namespace the scope actually runs in, which may differ from the configured one
 source "${SERVICE_PATH:-$(dirname "$0")/../../k8s}/utils/resolve_k8s_namespace"
 resolve_k8s_namespace "$K8S_NAMESPACE" "$SCOPE_ID" || exit 1
-
-# The Job is named by the naming strategy (.names.cronjob), like in the template.
-JOB=$(echo "$CONTEXT" | jq -r '.names.cronjob // empty')
-if [[ -z "$JOB" ]]; then
-  log error "❌ CONTEXT has no names.cronjob: cannot tell which Job to wait for"
-  exit 1
-fi
 
 TIMEOUT="${JOB_WAIT_TIMEOUT:-600}"
 INTERVAL=5

@@ -6,8 +6,8 @@
 #   - Scheduled (CronJob) deployments have nothing to complete: the script is a
 #     no-op and exits 0 without touching kubectl.
 #   - Run-once deployments wait for the Job named .names.cronjob (the name the
-#     template gives it, whatever the naming strategy) to
-#     reach Complete (exit 0) or Failed/timeout (exit 1, with actionable logs).
+#     template gives it, whatever the naming strategy) until it reaches
+#     Complete (exit 0) or Failed/timeout (exit 1, with actionable logs).
 # =============================================================================
 
 setup() {
@@ -83,11 +83,13 @@ teardown() {
   export CONTEXT=$(echo "$CONTEXT" | jq 'del(.names)')
 
   kubectl() { echo "kubectl must not be called: $*" >&2; return 1; }
-  export -f kubectl
+  np_scope_failure() { echo "FAILURE:$*"; }
+  export -f kubectl np_scope_failure
 
   run bash "$BATS_TEST_DIRNAME/../wait_job"
 
   [ "$status" -eq 1 ]
+  assert_contains "$output" "FAILURE:JobNameMissing"
   assert_contains "$output" "❌ CONTEXT has no names.cronjob: cannot tell which Job to wait for"
 }
 

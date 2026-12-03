@@ -97,10 +97,10 @@ _render_context() {
   },
   "deployment": {"id": "deploy-456"},
   "names": {
-    "deployment": "checkout-nightly-deploy-456",
-    "cronjob": "checkout-nightly-deploy-456",
-    "secret": "checkout-nightly-deploy-456",
-    "secret_files": "checkout-nightly-deploy-456-files"
+    "deployment": "nightly-dep-456",
+    "cronjob": "nightly-job-456",
+    "secret": "nightly-env-456",
+    "secret_files": "nightly-env-456-files"
   },
   "k8s_namespace": "ns-test",
   "k8s_modifiers": {},
@@ -116,6 +116,16 @@ _render_context() {
   }
 }
 JSON
+}
+
+# Asserts each object name in a rendered Job/CronJob against its .names key.
+# $2 is the indentation of the pod template's metadata (Job: 4, CronJob: 8).
+_assert_names() {
+  local file="$1" indent="$2"
+  [ "$(awk '/^metadata:/{f=1} f&&/^  name:/{print $2; exit}' "$file")" = "nightly-job-456" ]
+  [ "$(grep -A2 "^${indent}metadata:" "$file" | grep -c 'name: nightly-dep-456$')" -eq 1 ]
+  [ "$(grep -A1 -- '- secretRef:' "$file" | grep -c 'name: nightly-env-456$')" -eq 1 ]
+  ! grep -qE '(^|[^a-z])(s|d|job)-scope-123-' "$file"
 }
 
 @test "build_deployment: file-type parameter splits binary into a separate Secret" {
@@ -139,7 +149,7 @@ JSON
   ! grep -E 'app-(data|file)-' "$secret_file"
 
   # The files Secret holds only the binary content under a sanitized key.
-  assert_contains "$(cat "$secret_files_file")" "name: checkout-nightly-deploy-456-files"
+  assert_contains "$(cat "$secret_files_file")" "name: nightly-env-456-files"
   assert_contains "$(cat "$secret_files_file")" "app-file-api-p12-cert: QUFBQkJC"
   ! grep -E 'app-data-' "$secret_files_file"
 
@@ -153,7 +163,7 @@ JSON
   assert_contains "$(cat "$deploy_file")" 'subPath: "[2026-05-27] cert.p12"'
   assert_contains "$(cat "$deploy_file")" 'path: "[2026-05-27] cert.p12"'
 
-  assert_contains "$(cat "$deploy_file")" "secretName: checkout-nightly-deploy-456-files"
+  assert_contains "$(cat "$deploy_file")" "secretName: nightly-env-456-files"
   assert_contains "$(cat "$deploy_file")" "key: app-file-api-p12-cert"
 }
 
@@ -186,6 +196,7 @@ JSON
   assert_contains "$(cat "$deploy_file")" "kind: CronJob"
   assert_contains "$(cat "$deploy_file")" 'schedule: "*/5 * * * *"'
   assert_contains "$(cat "$deploy_file")" "jobTemplate:"
+  _assert_names "$deploy_file" "        "
 }
 
 @test "build_deployment: run-once mode renders a Job that runs on deploy" {
@@ -217,12 +228,10 @@ JSON
   assert_contains "$rendered" "- name: application"
   assert_contains "$rendered" "restartPolicy: OnFailure"
 
-  # Every name comes from .names, like the CronJob branch. The fixture names
-  # differ from the legacy ids scheme, so a hardcoded name fails here.
-  assert_contains "$rendered" "name: checkout-nightly-deploy-456"
-  [ "$(grep -A1 -- '- secretRef:' "$deploy_file" | grep -c 'name: checkout-nightly-deploy-456$')" -eq 1 ]
-  [ "$(grep -A2 '^    metadata:' "$deploy_file" | grep -c 'name: checkout-nightly-deploy-456$')" -eq 1 ]
-  ! grep -qE '(^|[^a-z])(s|d|job)-scope-123-' "$deploy_file"
+  # Every name comes from its own .names key, like the CronJob branch. The
+  # fixture gives each key a distinct value outside the ids scheme, so a
+  # hardcoded or swapped name fails here.
+  _assert_names "$deploy_file" "    "
 }
 
 @test "build_deployment: run-once Job keeps file-parameter volumes and mounts" {
@@ -239,7 +248,7 @@ JSON
   assert_contains "$rendered" "- name: app-data-api-p12-cert"
   assert_contains "$rendered" 'value: "/app-data/[2026-05-27] cert.p12"'
   assert_contains "$rendered" 'mountPath: "/app-data/[2026-05-27] cert.p12"'
-  assert_contains "$rendered" "secretName: checkout-nightly-deploy-456-files"
+  assert_contains "$rendered" "secretName: nightly-env-456-files"
   assert_contains "$rendered" "key: app-file-api-p12-cert"
   ! grep -qE '(^|[^a-z])(s|d|job)-scope-123-' "$deploy_file"
 }
