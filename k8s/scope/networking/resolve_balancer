@@ -3,19 +3,23 @@
 # Resolves the ALB name to use for the scope's ingress.
 #
 # Resolution priority (when DNS_TYPE is route53):
-#   1. Route53 — if a DNS record already exists for the scope domain,
-#      use the ALB it points to (ensures DNS/ingress consistency). Both
-#      hosted zones are searched, the one matching the visibility first.
-#   2. Load balancing — when additional balancers are configured, pick
-#      the ALB with the fewest HTTPS listener rules
-#   3. Provider config — base ALB from scope-configurations or
+#   1. Route53 (unless ALB_ROUTE53_LOOKUP_ENABLED is false) — if a DNS
+#      record already exists for the scope domain, use the ALB it points
+#      to, since that is where traffic goes. Both hosted zones are
+#      searched, the one matching the visibility first.
+#   2. Existing ingress — the ALB the scope's ingresses already run on
+#   3. Load balancing — pick the ALB with the fewest HTTPS listener rules
+#      among base + additional balancers, and autocreate one when all are
+#      over capacity
+#   4. Provider config — base ALB from scope-configurations or
 #      container-orchestration provider
 #
-# For non-route53 DNS types, only priority 3 (provider config) is used.
+# For non-route53 DNS types, only priority 4 (provider config) is used.
 #
 # Inputs (env vars):
 #   DNS_TYPE            - DNS provider type (route53, azure, external_dns)
 #   INGRESS_VISIBILITY  - "internet-facing" or "internal"
+#   K8S_NAMESPACE       - Namespace holding the scope's ingresses
 #   CONTEXT             - JSON with provider configuration
 #   REGION              - AWS region (for elbv2 API calls)
 #
@@ -174,6 +178,55 @@ get_alb_from_route53() {
   echo "$alb_name"
 }
 
+# Usage: get_alb_from_ingress <scope_id>
+# Sets INGRESS_ALB to the ALB of the scope's existing ingresses whose scheme
+# matches the visibility. Returns non-zero when there is none or kubectl fails.
+get_alb_from_ingress() {
+  local scope_id="$1"
+  local ingresses albs name valid="" err_file
+  local alb_name_pattern='^[A-Za-z0-9]([A-Za-z0-9-]{0,30}[A-Za-z0-9])?$'
+  if [ -z "$scope_id" ]; then
+    return 1
+  fi
+
+  err_file=$(mktemp)
+  if ! ingresses=$(kubectl get ingress -n "$K8S_NAMESPACE" -l "scope_id=$scope_id,nullplatform=true" -o json 2>"$err_file"); then
+    log warn "⚠️  Could not list the ingresses of scope $scope_id in namespace '$K8S_NAMESPACE': $(cat "$err_file")"
+    rm "$err_file"
+    return 1
+  fi
+  rm "$err_file"
+
+  if ! albs=$(echo "$ingresses" | jq -r --arg scheme "$INGRESS_VISIBILITY" '
+    [.items[].metadata.annotations // {}
+      | select(.["alb.ingress.kubernetes.io/scheme"] == $scheme)
+      | .["alb.ingress.kubernetes.io/load-balancer-name"] // empty]
+    | unique | .[] | @json' 2>&1); then
+    log warn "⚠️  Could not read the ingresses of scope $scope_id: $albs"
+    return 1
+  fi
+
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    name=$(echo "$name" | jq -r .)
+    if [[ "$name" =~ $alb_name_pattern ]]; then
+      valid="${valid:+$valid$'\n'}$name"
+    else
+      log warn "⚠️  Ignoring invalid ALB name in an ingress of scope $scope_id: $(printf '%q' "$name")"
+    fi
+  done <<< "$albs"
+
+  if [ -z "$valid" ]; then
+    log debug "📋 No existing ingress for scope $scope_id"
+    return 1
+  fi
+
+  INGRESS_ALB="${valid%%$'\n'*}"
+  if [ "$INGRESS_ALB" != "$valid" ]; then
+    log warn "⚠️  Ingresses of scope $scope_id point to more than one ALB ($(echo "$valid" | paste -sd ',' - | sed 's/,/, /g')); using '$INGRESS_ALB'"
+  fi
+}
+
 # =============================================================================
 # Main logic
 # =============================================================================
@@ -205,25 +258,48 @@ if [[ "$DNS_TYPE" != "route53" ]]; then
   return 0 2>/dev/null || true
 fi
 
-# Priority 1: Check Route53 for an existing DNS record (DNS/ingress consistency)
-SCOPE_DOMAIN_VAL=$(echo "$CONTEXT" | jq -r '.scope.domain // empty')
-EXISTING_ALB=""
+ROUTE53_LOOKUP_ENABLED=$(get_config_value \
+  --env ALB_ROUTE53_LOOKUP_ENABLED \
+  --provider '.providers["scope-configurations"].networking.alb_route53_lookup_enabled' \
+  --provider '.providers["container-orchestration"].balancer.route53_lookup_enabled' \
+  --default "true"
+)
 
-if [ -n "$SCOPE_DOMAIN_VAL" ]; then
-  log debug "📋 Looking up Route53 alias for domain '$SCOPE_DOMAIN_VAL'..."
-  EXISTING_ALB=$(get_alb_from_route53 "$SCOPE_DOMAIN_VAL" "$REGION" 2>/dev/null) || true
+# Priority 1: Check Route53 for an existing DNS record (DNS/ingress consistency)
+if [ "$ROUTE53_LOOKUP_ENABLED" != "true" ]; then
+  log debug "📋 Route53 lookup disabled; skipping DNS record check"
+else
+  SCOPE_DOMAIN_VAL=$(echo "$CONTEXT" | jq -r '.scope.domain // empty')
+  EXISTING_ALB=""
+
+  if [ -n "$SCOPE_DOMAIN_VAL" ]; then
+    log debug "📋 Looking up Route53 alias for domain '$SCOPE_DOMAIN_VAL'..."
+    EXISTING_ALB=$(get_alb_from_route53 "$SCOPE_DOMAIN_VAL" "$REGION" 2>/dev/null) || true
+  fi
+
+  if [ -n "$EXISTING_ALB" ]; then
+    log info "📝 Using ALB '$EXISTING_ALB' from Route53 record for $SCOPE_DOMAIN_VAL"
+    ALB_NAME="$EXISTING_ALB"
+    export ALB_NAME
+    return 0 2>/dev/null || true
+  fi
+
+  log debug "📋 No Route53 record found"
 fi
 
-if [ -n "$EXISTING_ALB" ]; then
-  log info "📝 Using ALB '$EXISTING_ALB' from Route53 record for $SCOPE_DOMAIN_VAL"
-  ALB_NAME="$EXISTING_ALB"
+# Priority 2: the ALB the scope's existing ingress already runs on
+SCOPE_ID_VAL=$(echo "$CONTEXT" | jq -r '.scope.id // empty')
+INGRESS_ALB=""
+if get_alb_from_ingress "$SCOPE_ID_VAL"; then
+  log info "📝 Using ALB '$INGRESS_ALB' from the existing ingress of scope $SCOPE_ID_VAL"
+  ALB_NAME="$INGRESS_ALB"
   export ALB_NAME
   return 0 2>/dev/null || true
 fi
 
-log debug "📋 No Route53 record found; evaluating candidate pool"
+log debug "📋 Evaluating candidate pool"
 
-# Priority 2: build candidate pool (base + any additional balancers from provider)
+# Priority 3: build candidate pool (base + any additional balancers from provider)
 ADDITIONAL_BALANCERS=""
 if [ "$INGRESS_VISIBILITY" = "internet-facing" ]; then
   ADDITIONAL_BALANCERS=$(get_config_value \
