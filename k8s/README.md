@@ -87,6 +87,7 @@ Configuration specific to AWS Route53 DNS provider. Visible only when `dns_type`
 | **ALB_NAME** (public) | Public Application Load Balancer name | `networking.balancer_public_name` |
 | **ALB_NAME** (private) | Private Application Load Balancer name | `networking.balancer_private_name` |
 | **ALB_RECONCILIATION_ENABLED** | Whether ALB reconciliation is enabled | `networking.alb_reconciliation_enabled` |
+| **ALB_ROUTE53_LOOKUP_ENABLED** | Whether the scope reuses the ALB its Route53 record points to (default `true`); when off, it reuses the ALB of its existing ingress | `networking.alb_route53_lookup_enabled` |
 
 #### Azure DNS
 
