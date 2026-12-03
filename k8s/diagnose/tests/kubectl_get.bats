@@ -226,6 +226,27 @@ teardown() {
   assert_contains "$output" "Refusing argument"
 }
 
+@test "kubectl_get: rejects -v, --v and --vmodule" {
+  run bash "$SCRIPT" pods -v 9
+  [ "$status" -eq 1 ]
+
+  run bash "$SCRIPT" pods -v=9
+  [ "$status" -eq 1 ]
+
+  run bash "$SCRIPT" pods -v9
+  [ "$status" -eq 1 ]
+
+  run bash "$SCRIPT" pods --v=9
+  [ "$status" -eq 1 ]
+
+  run bash "$SCRIPT" pods -Av9
+  [ "$status" -eq 1 ]
+
+  run bash "$SCRIPT" pods --vmodule=round_trippers=9
+  [ "$status" -eq 1 ]
+  assert_contains "$output" "Refusing argument"
+}
+
 @test "kubectl_get: rejects a blocked short flag with its value attached" {
   run bash "$SCRIPT" -fmanifest.yaml
   [ "$status" -eq 1 ]

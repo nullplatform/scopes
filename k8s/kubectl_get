@@ -61,21 +61,24 @@ BLOCKED_FLAGS=(
   --filename
   -k
   --kustomize
+  -v
+  --v
+  --vmodule
 )
 
 is_blocked() {
   local flag_name="${1%%=*}"
   # Short flags can be chained and can carry their value attached (-Aw, -nfoo).
   # Walk the letters of a single-dash argument: a blocked one rejects it; one
-  # that takes a value (-n, -o, -l, -L, -v) ends the walk, since what follows
-  # is its value.
+  # that takes a value (-n, -o, -l, -L) ends the walk, since what follows is
+  # its value.
   if [[ "$1" == -[!-]* ]]; then
     local letters="${1#-}" i letter
     for (( i = 0; i < ${#letters}; i++ )); do
       letter="${letters:i:1}"
       case "$letter" in
-        f|k|s|w) return 0 ;;
-        n|o|l|L|v) break ;;
+        f|k|s|v|w) return 0 ;;
+        n|o|l|L) break ;;
       esac
     done
   fi
