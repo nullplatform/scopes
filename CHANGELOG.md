@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+- Fix: run-once scheduled task scopes with the `qualified` or `custom` naming strategy start their Job and report its result. The Job referenced its Secrets by the `ids` names, so its pod never started (`CreateContainerConfigError`), and the deploy waited for a Job of that name until it timed out
+
 ## [1.22.1] - 2026-12-03
 - k8s scopes with Route53 DNS keep the ALB of their existing ingress when they have no Route53 record
 - k8s scopes can stop reusing the ALB of their Route53 record with `ALB_ROUTE53_LOOKUP_ENABLED: false`

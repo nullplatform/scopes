@@ -25,8 +25,12 @@ SCOPE_ID=$(echo "$CONTEXT" | jq -r '.scope.id')
 source "${SERVICE_PATH:-$(dirname "$0")/../../k8s}/utils/resolve_k8s_namespace"
 resolve_k8s_namespace "$K8S_NAMESPACE" "$SCOPE_ID" || exit 1
 
-DEPLOYMENT_ID=$(echo "$CONTEXT" | jq -r '.deployment.id')
-JOB="job-$SCOPE_ID-$DEPLOYMENT_ID"
+# The Job is named by the naming strategy (.names.cronjob), like in the template.
+JOB=$(echo "$CONTEXT" | jq -r '.names.cronjob // empty')
+if [[ -z "$JOB" ]]; then
+  log error "❌ CONTEXT has no names.cronjob: cannot tell which Job to wait for"
+  exit 1
+fi
 
 TIMEOUT="${JOB_WAIT_TIMEOUT:-600}"
 INTERVAL=5

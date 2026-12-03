@@ -97,10 +97,10 @@ _render_context() {
   },
   "deployment": {"id": "deploy-456"},
   "names": {
-    "deployment": "d-scope-123-deploy-456",
-    "cronjob": "job-scope-123-deploy-456",
-    "secret": "s-scope-123-d-deploy-456",
-    "secret_files": "s-scope-123-d-deploy-456-files"
+    "deployment": "checkout-nightly-deploy-456",
+    "cronjob": "checkout-nightly-deploy-456",
+    "secret": "checkout-nightly-deploy-456",
+    "secret_files": "checkout-nightly-deploy-456-files"
   },
   "k8s_namespace": "ns-test",
   "k8s_modifiers": {},
@@ -139,7 +139,7 @@ JSON
   ! grep -E 'app-(data|file)-' "$secret_file"
 
   # The files Secret holds only the binary content under a sanitized key.
-  assert_contains "$(cat "$secret_files_file")" "name: s-scope-123-d-deploy-456-files"
+  assert_contains "$(cat "$secret_files_file")" "name: checkout-nightly-deploy-456-files"
   assert_contains "$(cat "$secret_files_file")" "app-file-api-p12-cert: QUFBQkJC"
   ! grep -E 'app-data-' "$secret_files_file"
 
@@ -153,7 +153,7 @@ JSON
   assert_contains "$(cat "$deploy_file")" 'subPath: "[2026-05-27] cert.p12"'
   assert_contains "$(cat "$deploy_file")" 'path: "[2026-05-27] cert.p12"'
 
-  assert_contains "$(cat "$deploy_file")" "secretName: s-scope-123-d-deploy-456-files"
+  assert_contains "$(cat "$deploy_file")" "secretName: checkout-nightly-deploy-456-files"
   assert_contains "$(cat "$deploy_file")" "key: app-file-api-p12-cert"
 }
 
@@ -214,10 +214,15 @@ JSON
   assert_contains "$rendered" "ttlSecondsAfterFinished: 86400"
 
   # The pod block is intact one level shallower (spec.template.spec).
-  assert_contains "$rendered" "name: job-scope-123-deploy-456"
   assert_contains "$rendered" "- name: application"
-  assert_contains "$rendered" "name: s-scope-123-d-deploy-456"
   assert_contains "$rendered" "restartPolicy: OnFailure"
+
+  # Every name comes from .names, like the CronJob branch. The fixture names
+  # differ from the legacy ids scheme, so a hardcoded name fails here.
+  assert_contains "$rendered" "name: checkout-nightly-deploy-456"
+  [ "$(grep -A1 -- '- secretRef:' "$deploy_file" | grep -c 'name: checkout-nightly-deploy-456$')" -eq 1 ]
+  [ "$(grep -A2 '^    metadata:' "$deploy_file" | grep -c 'name: checkout-nightly-deploy-456$')" -eq 1 ]
+  ! grep -qE '(^|[^a-z])(s|d|job)-scope-123-' "$deploy_file"
 }
 
 @test "build_deployment: run-once Job keeps file-parameter volumes and mounts" {
@@ -234,8 +239,9 @@ JSON
   assert_contains "$rendered" "- name: app-data-api-p12-cert"
   assert_contains "$rendered" 'value: "/app-data/[2026-05-27] cert.p12"'
   assert_contains "$rendered" 'mountPath: "/app-data/[2026-05-27] cert.p12"'
-  assert_contains "$rendered" "secretName: s-scope-123-d-deploy-456-files"
+  assert_contains "$rendered" "secretName: checkout-nightly-deploy-456-files"
   assert_contains "$rendered" "key: app-file-api-p12-cert"
+  ! grep -qE '(^|[^a-z])(s|d|job)-scope-123-' "$deploy_file"
 }
 
 @test "build_deployment: JOB_WAIT_TIMEOUT overrides the Job activeDeadlineSeconds" {
