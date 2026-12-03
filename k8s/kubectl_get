@@ -1,14 +1,16 @@
 #!/bin/bash
 # Read-only kubectl wrapper for troubleshooting.
 # Hardcodes `kubectl get` so no other verb can be invoked, and rejects flags
-# that change auth/server/context or could hang the script. When no namespace
+# that change auth/server/context, could hang the script, or are not supported
+# by this helper. When no namespace
 # flag is supplied, defaults to $K8S_NAMESPACE so the agent can target the
 # scope's namespace without repeating it.
 #
 # When 'secret' / 'secrets' is in the resource args, output is forced to JSON
-# and piped through jq to strip .data and .stringData (the only fields that
-# carry secret values). Output formats that can extract those fields directly
-# (jsonpath, go-template, custom-columns) are rejected for secret queries.
+# and piped through jq, which returns a fixed summary of each Secret: identity,
+# labels, type, and the names of its keys and annotations. Output formats that
+# select fields directly (jsonpath, go-template, custom-columns) are rejected
+# for secret queries.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [[ "$(type -t log 2>/dev/null)" != "function" ]]; then source "$SCRIPT_DIR/logging"; fi
@@ -36,6 +38,7 @@ fi
 
 BLOCKED_FLAGS=(
   --server
+  -s
   --kubeconfig
   --token
   --as
@@ -53,10 +56,29 @@ BLOCKED_FLAGS=(
   -w
   --watch
   --watch-only
+  --raw
+  -f
+  --filename
+  -k
+  --kustomize
 )
 
 is_blocked() {
   local flag_name="${1%%=*}"
+  # Short flags can be chained and can carry their value attached (-Aw, -nfoo).
+  # Walk the letters of a single-dash argument: a blocked one rejects it; one
+  # that takes a value (-n, -o, -l, -L, -v) ends the walk, since what follows
+  # is its value.
+  if [[ "$1" == -[!-]* ]]; then
+    local letters="${1#-}" i letter
+    for (( i = 0; i < ${#letters}; i++ )); do
+      letter="${letters:i:1}"
+      case "$letter" in
+        f|k|s|w) return 0 ;;
+        n|o|l|L|v) break ;;
+      esac
+    done
+  fi
   for blocked in "${BLOCKED_FLAGS[@]}"; do
     if [[ "$flag_name" == "$blocked" ]]; then
       return 0
@@ -155,10 +177,44 @@ if involves_secrets "${ARGS[@]}"; then
     log info "ℹ️  Output forced to JSON (was: $USER_OUTPUT) — secret data fields are stripped for safety."
   fi
 
-  log debug "📋 Running: kubectl get ${STRIPPED[*]} | jq <strip secret data>"
+  log debug "📋 Running: kubectl get ${STRIPPED[*]} | jq <secret summary>"
 
-  kubectl get "${STRIPPED[@]}" | jq 'if .items then .items |= map(del(.data, .stringData)) else del(.data, .stringData) end'
-  exit "${PIPESTATUS[0]}"
+  # Other kinds in the same query (secret,configmap) keep their shape, minus
+  # .data and .stringData. An object without a kind gets the summary.
+  # shellcheck disable=SC2016  # jq program, not shell
+  SECRET_FILTER='
+    def present: with_entries(select(.value != null));
+    def secret_summary:
+      {
+        apiVersion,
+        kind,
+        type,
+        immutable,
+        metadata: ((.metadata // {}) | {
+          name,
+          namespace,
+          uid,
+          resourceVersion,
+          creationTimestamp,
+          deletionTimestamp,
+          labels,
+          ownerReferences,
+          annotationKeys: ((.annotations // {}) | keys)
+        } | present),
+        dataKeys: (((.data // {}) + (.stringData // {})) | keys)
+      } | present;
+    def summarize:
+      if (.kind // "Secret") == "Secret" then secret_summary
+      else del(.data, .stringData) end;
+    if .items then .items |= map(summarize) else summarize end
+  '
+
+  kubectl get "${STRIPPED[@]}" | jq "$SECRET_FILTER"
+  STATUSES=("${PIPESTATUS[@]}")
+  if [[ "${STATUSES[0]}" -ne 0 ]]; then
+    exit "${STATUSES[0]}"
+  fi
+  exit "${STATUSES[1]}"
 fi
 
 log debug "📋 Running: kubectl get ${ARGS[*]}"

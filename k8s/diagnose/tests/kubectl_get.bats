@@ -180,6 +180,93 @@ teardown() {
   assert_contains "$output" "Refusing argument '--watch'"
 }
 
+@test "kubectl_get: rejects -s (short form of --server)" {
+  run bash "$SCRIPT" pods -s https://example.com
+
+  [ "$status" -eq 1 ]
+  assert_contains "$output" "Refusing argument '-s'"
+}
+
+@test "kubectl_get: rejects --raw" {
+  run bash "$SCRIPT" --raw /api/v1/nodes
+
+  [ "$status" -eq 1 ]
+  assert_contains "$output" "Refusing argument '--raw'"
+}
+
+@test "kubectl_get: rejects --raw=value form" {
+  run bash "$SCRIPT" --raw=/api/v1/nodes
+
+  [ "$status" -eq 1 ]
+  assert_contains "$output" "Refusing argument"
+}
+
+@test "kubectl_get: rejects -f" {
+  run bash "$SCRIPT" -f manifest.yaml -o yaml
+
+  [ "$status" -eq 1 ]
+  assert_contains "$output" "Refusing argument '-f'"
+}
+
+@test "kubectl_get: rejects --filename and --filename=value" {
+  run bash "$SCRIPT" --filename manifest.yaml
+  [ "$status" -eq 1 ]
+
+  run bash "$SCRIPT" --filename=manifest.yaml
+  [ "$status" -eq 1 ]
+  assert_contains "$output" "Refusing argument"
+}
+
+@test "kubectl_get: rejects -k and --kustomize" {
+  run bash "$SCRIPT" -k ./dir
+  [ "$status" -eq 1 ]
+
+  run bash "$SCRIPT" --kustomize ./dir
+  [ "$status" -eq 1 ]
+  assert_contains "$output" "Refusing argument"
+}
+
+@test "kubectl_get: rejects a blocked short flag with its value attached" {
+  run bash "$SCRIPT" -fmanifest.yaml
+  [ "$status" -eq 1 ]
+
+  run bash "$SCRIPT" pods -shttps://example.com
+  [ "$status" -eq 1 ]
+
+  run bash "$SCRIPT" -kdir
+  [ "$status" -eq 1 ]
+  assert_contains "$output" "Refusing argument"
+}
+
+@test "kubectl_get: rejects a blocked short flag chained after another one" {
+  run bash "$SCRIPT" -Af manifest.yaml -o yaml
+  [ "$status" -eq 1 ]
+
+  run bash "$SCRIPT" pods -Aw
+  [ "$status" -eq 1 ]
+
+  run bash "$SCRIPT" pods -As https://example.com
+  [ "$status" -eq 1 ]
+
+  run bash "$SCRIPT" -ARk ./dir
+  [ "$status" -eq 1 ]
+  assert_contains "$output" "Refusing argument"
+}
+
+@test "kubectl_get: the attached value of a short flag is not read as flags" {
+  run bash "$SCRIPT" pods -nkube-system -owide -lapp=foo -Lfoo
+
+  [ "$status" -eq 0 ]
+  assert_contains "$output" "kubectl-called: get pods -nkube-system -owide -lapp=foo -Lfoo"
+}
+
+@test "kubectl_get: short flags that only start like a blocked one still pass" {
+  run bash "$SCRIPT" pods -l app=foo -o wide --field-selector status.phase=Running --sort-by=.metadata.name
+
+  [ "$status" -eq 0 ]
+  assert_contains "$output" "kubectl-called: get pods -l app=foo -o wide --field-selector status.phase=Running --sort-by=.metadata.name -n default-ns"
+}
+
 @test "kubectl_get: blocked flag in middle of args is still detected" {
   run bash "$SCRIPT" pods -n my-ns --token abc123 -o yaml
 
@@ -368,4 +455,141 @@ EOF
   run bash "$SCRIPT" secrets
 
   [ "$status" -eq 1 ]
+}
+
+# =============================================================================
+# Secret summary
+# =============================================================================
+# A Secret as the API returns it, with labels, annotations and managed fields.
+mock_kubectl_with_full_secret() {
+  kubectl() {
+    if [[ "$*" == *"secret"* && "$*" == *"-o json"* ]]; then
+      local secret configmap
+      secret='{
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "type": "Opaque",
+        "immutable": true,
+        "metadata": {
+          "name": "foo",
+          "namespace": "default-ns",
+          "labels": {"scope_id": "123"},
+          "annotations": {
+            "example.com/note": "annotationvalue",
+            "example.com/owner": "team-a"
+          },
+          "managedFields": [{"manager": "kubectl"}]
+        },
+        "data": {"password": "c3VwZXJzZWNyZXQ=", "API_KEY": "a2V5"},
+        "stringData": {"plain": "alsosecret"},
+        "futureField": "futurevalue"
+      }'
+      configmap='{
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {"name": "bar", "annotations": {"example.com/team": "team-b"}},
+        "data": {"setting": "configvalue"}
+      }'
+      if [[ "$*" == *"secret foo"* || "$*" == *"secret/foo"* ]]; then
+        echo "$secret"
+      elif [[ "$*" == *"secret,configmap"* ]]; then
+        echo "{\"apiVersion\": \"v1\", \"kind\": \"List\", \"items\": [$secret, $configmap]}"
+      else
+        echo "{\"apiVersion\": \"v1\", \"kind\": \"List\", \"items\": [$secret]}"
+      fi
+      return 0
+    fi
+    echo "kubectl-called: $*"
+  }
+  export -f kubectl
+}
+
+# The JSON document of the output, without the log lines printed before it.
+json_of() {
+  echo "$1" | sed -n '/^{/,$p'
+}
+
+@test "kubectl_get: returns a summary for each secret of a list" {
+  mock_kubectl_with_full_secret
+
+  run bash "$SCRIPT" secrets
+
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"c3VwZXJzZWNyZXQ="* ]]
+  [[ "$output" != *"alsosecret"* ]]
+  [[ "$output" != *"\"annotations\""* ]]
+}
+
+@test "kubectl_get: returns a summary for a single secret" {
+  mock_kubectl_with_full_secret
+
+  run bash "$SCRIPT" secret foo -o yaml
+
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"c3VwZXJzZWNyZXQ="* ]]
+  [[ "$output" != *"alsosecret"* ]]
+  [[ "$output" != *"\"annotations\""* ]]
+}
+
+@test "kubectl_get: lists the annotation names of a secret" {
+  mock_kubectl_with_full_secret
+
+  run bash "$SCRIPT" secret foo
+
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"annotationvalue"* ]]
+  [ "$(json_of "$output" | jq -c '.metadata.annotationKeys')" = '["example.com/note","example.com/owner"]' ]
+}
+
+@test "kubectl_get: keeps the identity, labels and type of a secret, and lists its key names" {
+  mock_kubectl_with_full_secret
+
+  run bash "$SCRIPT" secret foo
+
+  [ "$status" -eq 0 ]
+  [ "$(json_of "$output" | jq -r '.kind')" = "Secret" ]
+  [ "$(json_of "$output" | jq -r '.type')" = "Opaque" ]
+  [ "$(json_of "$output" | jq -r '.immutable')" = "true" ]
+  [ "$(json_of "$output" | jq -r '.metadata.name')" = "foo" ]
+  [ "$(json_of "$output" | jq -r '.metadata.namespace')" = "default-ns" ]
+  [ "$(json_of "$output" | jq -r '.metadata.labels.scope_id')" = "123" ]
+  [ "$(json_of "$output" | jq -c '.dataKeys')" = '["API_KEY","password","plain"]' ]
+}
+
+@test "kubectl_get: the summary of a secret has a fixed set of fields" {
+  mock_kubectl_with_full_secret
+
+  run bash "$SCRIPT" secret foo
+
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"futurevalue"* ]]
+  [[ "$output" != *"managedFields"* ]]
+  [ "$(json_of "$output" | jq -c 'keys')" = '["apiVersion","dataKeys","immutable","kind","metadata","type"]' ]
+  [ "$(json_of "$output" | jq -c '.metadata | keys')" = '["annotationKeys","labels","name","namespace"]' ]
+}
+
+@test "kubectl_get: summarizes only the secrets of a query that mixes kinds" {
+  mock_kubectl_with_full_secret
+
+  run bash "$SCRIPT" secret,configmap
+
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"c3VwZXJzZWNyZXQ="* ]]
+  [ "$(json_of "$output" | jq -r '.items[0].kind')" = "Secret" ]
+  [ "$(json_of "$output" | jq -c '.items[0].dataKeys')" = '["API_KEY","password","plain"]' ]
+  [ "$(json_of "$output" | jq -r '.items[1].kind')" = "ConfigMap" ]
+  [ "$(json_of "$output" | jq -r '.items[1].metadata.annotations["example.com/team"]')" = "team-b" ]
+}
+
+@test "kubectl_get: fails when the output is not JSON" {
+  kubectl() {
+    echo "not json"
+    return 0
+  }
+  export -f kubectl
+
+  run bash "$SCRIPT" secrets
+
+  [ "$status" -ne 0 ]
+  [[ "$output" != *"not json"* ]]
 }
