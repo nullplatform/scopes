@@ -87,6 +87,7 @@ Configuration specific to AWS Route53 DNS provider. Visible only when `dns_type`
 | **ALB_NAME** (public) | Public Application Load Balancer name | `networking.balancer_public_name` |
 | **ALB_NAME** (private) | Private Application Load Balancer name | `networking.balancer_private_name` |
 | **ALB_RECONCILIATION_ENABLED** | Whether ALB reconciliation is enabled | `networking.alb_reconciliation_enabled` |
+| **ALB_ROUTE53_LOOKUP_ENABLED** | Whether the scope reuses the ALB its Route53 record points to (default `true`); when off, it reuses the ALB of its existing ingress | `networking.alb_route53_lookup_enabled` |
 
 #### Azure DNS
 
@@ -189,7 +190,8 @@ AWS IAM configuration for Kubernetes service accounts.
 The `IAM` block in `values.yaml` also accepts:
 
 - `PREFIX` as a pattern rendered by the resource naming engine, e.g. `{.account.slug}-{.namespace.slug}`; the role and its service account are named `<rendered prefix>-<scope id>`. A prefix without `{` is used as is. A scope that already has a service account keeps its name if its role is tagged with the scope id. See `k8s/docs/resource-naming.md`.
-- `MODE`: `irsa` (default) trusts the cluster's OIDC provider and annotates the service account with the role ARN; `pod_identity` trusts EKS Pod Identity and creates a pod identity association for the scope's service account. The cluster needs the EKS Pod Identity Agent, and the agent role needs `eks:CreatePodIdentityAssociation`, `eks:ListPodIdentityAssociations`, `eks:DeletePodIdentityAssociation`, `eks:TagResource` and `iam:PassRole` on `/nullplatform/custom-scopes/`. The mode applies to scopes created after it changes; recreate a scope to move it to the other mode.
+- `MODE`: `irsa` (default) trusts the cluster's OIDC provider and annotates the service account with the role ARN; `pod_identity` trusts EKS Pod Identity and creates a pod identity association for the scope's service account. The cluster needs the EKS Pod Identity Agent, and the agent role needs `eks:CreatePodIdentityAssociation`, `eks:ListPodIdentityAssociations`, `eks:DeletePodIdentityAssociation`, `eks:TagResource` and `iam:PassRole` on the role path (`PATH`). The mode applies to scopes created after it changes; recreate a scope to move it to the other mode.
+- `PATH`: the IAM path the role is created under, e.g. `/nullplatform/apps/`. It must start and end with `/`; the default is `/nullplatform/custom-scopes/`. It applies to roles created after it changes.
 - `TAGS`: additional tags for the role (and the pod identity association). A value with `{` is a pattern rendered by the same engine; any other value is used as is. A key that nullplatform already sets (`scope_id`, `application`, a dimension, …) is rejected.
 
 #### Assuming an IAM role for AWS operations

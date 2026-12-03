@@ -9,7 +9,7 @@ The flow only triggers when **all** of the following are true:
 - `ALB_AUTOCREATE_ENABLED=true` in `values.yaml` or in the `container-orchestration` provider.
 - `DNS_TYPE=route53` (autocreation requires the same load-balancing path used by Route53 scopes).
 - Every candidate ALB in the pool (base + additional balancers declared in the provider) reports a rule count `>= ALB_MAX_CAPACITY`.
-- The scope being created does not already have a Route53 record (a scope being recreated reuses its existing ALB and does not trigger autocreation).
+- The scope does not already have a Route53 record (unless `ALB_ROUTE53_LOOKUP_ENABLED=false`) nor an ingress in the cluster: a scope that has either reuses its existing ALB and does not trigger autocreation.
 
 If any candidate is below the threshold, the scope creation uses that candidate and the autocreate path is not taken.
 
