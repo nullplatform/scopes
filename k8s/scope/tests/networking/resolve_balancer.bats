@@ -840,13 +840,13 @@ STUB
   assert_equal "$(cat "$MOCK_KUBECTL_LOG")" ""
 }
 
-@test "resolve_balancer: ignores an ingress whose scheme does not match the visibility" {
+@test "resolve_balancer: uses the ingress ALB even when its scheme differs from the visibility" {
   export INGRESS_VISIBILITY="internal"
   mock_ingresses "alb-public:internet-facing"
 
   source "$SCRIPT"
 
-  assert_equal "$ALB_NAME" "co-balancer-private"
+  assert_equal "$ALB_NAME" "alb-public"
 }
 
 @test "resolve_balancer: skips the ingress lookup for non-route53 DNS" {

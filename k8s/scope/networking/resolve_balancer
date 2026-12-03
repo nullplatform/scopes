@@ -179,8 +179,8 @@ get_alb_from_route53() {
 }
 
 # Usage: get_alb_from_ingress <scope_id>
-# Sets INGRESS_ALB to the ALB of the scope's existing ingresses whose scheme
-# matches the visibility. Returns non-zero when there is none or kubectl fails.
+# Sets INGRESS_ALB to the ALB of the scope's existing ingresses.
+# Returns non-zero when there is none or kubectl fails.
 get_alb_from_ingress() {
   local scope_id="$1"
   local ingresses albs name valid="" err_file
@@ -197,9 +197,8 @@ get_alb_from_ingress() {
   fi
   rm "$err_file"
 
-  if ! albs=$(echo "$ingresses" | jq -r --arg scheme "$INGRESS_VISIBILITY" '
+  if ! albs=$(echo "$ingresses" | jq -r '
     [.items[].metadata.annotations // {}
-      | select(.["alb.ingress.kubernetes.io/scheme"] == $scheme)
       | .["alb.ingress.kubernetes.io/load-balancer-name"] // empty]
     | unique | .[] | @json' 2>&1); then
     log warn "⚠️  Could not read the ingresses of scope $scope_id: $albs"
