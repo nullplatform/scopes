@@ -13,21 +13,14 @@ FROM public.ecr.aws/nullplatform/scopes/worker-bridge:2.0.9
 # the base. aws-cli 2.x, gomplate and yq are packaged on alpine.
 RUN apk add --no-cache aws-cli gomplate yq
 
-# Pinned binaries not reliably packaged on alpine: OpenTofu, kubectl, helm.
+# Pinned binaries not reliably packaged on alpine: kubectl.
 # NOTE: review/pin these versions to what the scopes actually target.
 ARG TARGETARCH
-ARG TOFU_VERSION=1.13.11
 ARG KUBECTL_VERSION=1.37.3
-ARG HELM_VERSION=3.22.1
 RUN set -eux; \
-    curl -fsSL "https://github.com/opentofu/opentofu/releases/download/v${TOFU_VERSION}/tofu_${TOFU_VERSION}_linux_${TARGETARCH}.tar.gz" \
-      | tar -xz -C /usr/local/bin tofu; \
     curl -fsSL -o /usr/local/bin/kubectl "https://dl.k8s.io/release/v${KUBECTL_VERSION}/bin/linux/${TARGETARCH}/kubectl"; \
     chmod +x /usr/local/bin/kubectl; \
-    curl -fsSL "https://get.helm.sh/helm-v${HELM_VERSION}-linux-${TARGETARCH}.tar.gz" | tar -xz -C /tmp; \
-    mv "/tmp/linux-${TARGETARCH}/helm" /usr/local/bin/helm; \
-    rm -rf "/tmp/linux-${TARGETARCH}"; \
-    tofu version && kubectl version --client && helm version --short
+    kubectl version --client
 
 # Bake the whole repo in; the overlays (containers-azure, -datadog, -aro) are
 # FROM this image and only flip NP_OVERRIDES_PATH — no re-copy needed.
