@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 - Fix: run-once scheduled task scopes with the `qualified` or `custom` naming strategy start their Job and report its result. The Job referenced its Secrets by the `ids` names, so its pod never started (`CreateContainerConfigError`), and the deploy waited for a Job of that name until it timed out
 
+## [1.22.3] - 2026-12-04
+- Security patch: the containers image no longer bundles OpenTofu and helm, which the scopes do not run, removing the vulnerabilities they carried
+
+## [1.22.2] - 2026-12-04
+- Security patch: the scope images run on worker-bridge 2.0.9 (np 2.13.1) with OpenTofu 1.13.11, kubectl 1.37.3, helm 3.22.1 and a rebuilt kube-logger, which clears known vulnerabilities in the images
+
 ## [1.22.1] - 2026-12-03
 - k8s scopes with Route53 DNS keep the ALB of their existing ingress when they have no Route53 record
 - k8s scopes can stop reusing the ALB of their Route53 record with `ALB_ROUTE53_LOOKUP_ENABLED: false`
