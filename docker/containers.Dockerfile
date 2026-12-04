@@ -7,7 +7,7 @@
 #
 # NP_SERVICE_PATH=k8s + NP_SCOPE_ENTRYPOINT=<repo>/entrypoint mirrors the classic
 # `.../scopes/entrypoint --service-path=k8s` the git-clone model used.
-FROM public.ecr.aws/nullplatform/scopes/worker-bridge:2.0.7
+FROM public.ecr.aws/nullplatform/scopes/worker-bridge:2.0.9
 
 # apk tooling the k8s steps call. bash, jq, np, base64, curl, ca-certs ship in
 # the base. aws-cli 2.x, gomplate and yq are packaged on alpine.
@@ -16,9 +16,9 @@ RUN apk add --no-cache aws-cli gomplate yq
 # Pinned binaries not reliably packaged on alpine: OpenTofu, kubectl, helm.
 # NOTE: review/pin these versions to what the scopes actually target.
 ARG TARGETARCH
-ARG TOFU_VERSION=1.12.6
-ARG KUBECTL_VERSION=1.30.4
-ARG HELM_VERSION=3.22.0
+ARG TOFU_VERSION=1.13.11
+ARG KUBECTL_VERSION=1.37.3
+ARG HELM_VERSION=3.22.1
 RUN set -eux; \
     curl -fsSL "https://github.com/opentofu/opentofu/releases/download/v${TOFU_VERSION}/tofu_${TOFU_VERSION}_linux_${TARGETARCH}.tar.gz" \
       | tar -xz -C /usr/local/bin tofu; \
