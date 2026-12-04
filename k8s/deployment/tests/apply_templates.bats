@@ -294,3 +294,43 @@ teardown() {
   [ "$status" -eq 0 ]
   [ "$(tr '\n' ' ' < "$OUTPUT_DIR/kubectl.log")" = "service-1-2.yaml custom-thing.yaml ingress-1-2.yaml " ]
 }
+
+@test "apply_templates: applies secret manifests with server-side apply" {
+  for name in secret-1-2 secret-files-1-2; do
+    echo "apiVersion: v1" > "$OUTPUT_DIR/$name.yaml"
+  done
+  kubectl() { echo "kubectl $*"; }
+  export -f kubectl
+
+  run bash "$SERVICE_PATH/apply_templates"
+
+  [ "$status" -eq 0 ]
+  assert_contains "$output" "secret-1-2.yaml --server-side --force-conflicts"
+  assert_contains "$output" "secret-files-1-2.yaml --server-side --force-conflicts"
+}
+
+@test "apply_templates: applies the other manifests without server-side apply" {
+  for name in deployment-1-2 service-1-2 ingress-1-2 custom-thing; do
+    echo "apiVersion: v1" > "$OUTPUT_DIR/$name.yaml"
+  done
+  kubectl() { echo "kubectl $*"; }
+  export -f kubectl
+
+  run bash "$SERVICE_PATH/apply_templates"
+
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"--server-side"* ]] || false
+}
+
+@test "apply_templates: deletes secrets without apply flags" {
+  export ACTION="delete"
+  echo "apiVersion: v1" > "$OUTPUT_DIR/secret-1-2.yaml"
+  kubectl() { echo "kubectl $*"; }
+  export -f kubectl
+
+  run bash "$SERVICE_PATH/apply_templates"
+
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"--server-side"* ]] || false
+  assert_contains "$output" "--ignore-not-found=true --timeout=300s"
+}
