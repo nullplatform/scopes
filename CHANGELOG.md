@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.22.2] - 2026-12-04
+- Security patch: the scope images run on worker-bridge 2.0.9 (np 2.13.1) with OpenTofu 1.13.11, kubectl 1.37.3, helm 3.22.1 and a rebuilt kube-logger, which clears known vulnerabilities in the images
+
 ## [1.22.1] - 2026-12-03
 - k8s scopes with Route53 DNS keep the ALB of their existing ingress when they have no Route53 record
 - k8s scopes can stop reusing the ALB of their Route53 record with `ALB_ROUTE53_LOOKUP_ENABLED: false`
