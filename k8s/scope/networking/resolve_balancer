@@ -329,7 +329,7 @@ fi
 # alone) so capacity + autocreate decisions can fire on single-ALB setups too.
 MIN_RULES=-1
 BEST_ALB="$ALB_NAME"
-MISSING_ALBS=""
+MISSING_ALBS="[]"
 
 for CANDIDATE in $CANDIDATES; do
   # No outer stderr redirect: get_alb_rule_count locally suppresses raw aws
@@ -337,7 +337,7 @@ for CANDIDATE in $CANDIDATES; do
   # visible in the operator output.
   RULE_COUNT=$(get_alb_rule_count "$CANDIDATE") && COUNT_STATUS=0 || COUNT_STATUS=$?
   if [ "$COUNT_STATUS" -eq 2 ]; then
-    MISSING_ALBS="${MISSING_ALBS}${CANDIDATE}"$'\n'
+    MISSING_ALBS=$(echo "$MISSING_ALBS" | jq -c --arg name "$CANDIDATE" '. + [$name]')
   elif [ "$COUNT_STATUS" -ne 0 ]; then
     log warn "⚠️  Could not query rules for ALB '$CANDIDATE', skipping"
     continue
@@ -359,7 +359,7 @@ fi
 
 ALB_NAME="$BEST_ALB"
 
-if printf '%s' "$MISSING_ALBS" | grep -Fxq -- "$ALB_NAME"; then
+if echo "$MISSING_ALBS" | jq -e --arg name "$ALB_NAME" 'any(.[]; . == $name)' >/dev/null; then
   log info "🔧 ALB '$ALB_NAME' does not exist in AWS; rendering its ingress so the load balancer controller creates it"
   render_dummy_ingress "$ALB_NAME" "$INGRESS_VISIBILITY" "$K8S_NAMESPACE"
 fi
