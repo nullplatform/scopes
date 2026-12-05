@@ -37,6 +37,8 @@ All three keys are also readable from `providers.container-orchestration.balance
 
 When scope A triggers autocreate, the provider is patched **before** the ALB is active. Scope B that starts during this window reads the provider list, sees the new ALB name, and treats it as a normal candidate. AWS will return `LoadBalancerNotFound` for the in-flight ALB during the few seconds before it shows up in the API; `resolve_balancer` interprets that error specifically as "0 rules" so the in-flight ALB wins least-loaded selection in scope B and no second autocreate fires. Scope B then waits on the same ALB via its own `wait_for_alb` step.
 
+The same applies to an ALB that was never created, such as the base ALB of a new cluster: when the selected ALB does not exist in AWS, `resolve_balancer` renders its dummy Ingress (same `nullplatform-autocreate-<alb-name>` name, so applying it twice is a no-op) without patching the provider or setting `ALB_AUTOCREATED`, and `wait_for_alb` waits for the controller to create it. Any other AWS error, such as `AccessDenied`, is not treated as a missing ALB.
+
 ## Required permissions
 
 In addition to the permissions already required for capacity validation, the autocreate path needs:

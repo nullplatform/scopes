@@ -17,6 +17,11 @@ setup() {
   export K8S_NAMESPACE="test-ns"
 
   export MOCK_KUBECTL_LOG="$(mktemp)"
+  export MOCK_GOMPLATE_LOG="$(mktemp)"
+  export MOCK_NP_LOG="$(mktemp)"
+  export OUTPUT_DIR="$(mktemp -d)"
+  export SERVICE_PATH="$PROJECT_ROOT/k8s"
+  export DOMAIN="nullapps.io"
   export MOCK_INGRESSES='{"items":[]}'
   kubectl() {
     echo "$*" >> "$MOCK_KUBECTL_LOG"
@@ -63,7 +68,10 @@ teardown() {
   unset -f kubectl
   unset -f log
   unset -f get_config_value
-  rm -f "$MOCK_RULES_FILE" "$MOCK_KUBECTL_LOG"
+  rm -f "$MOCK_RULES_FILE" "$MOCK_KUBECTL_LOG" "$MOCK_GOMPLATE_LOG" "$MOCK_NP_LOG"
+  rm -r -f "$OUTPUT_DIR"
+  unset -f gomplate np
+  unset ALB_AUTOCREATED MOCK_BASE_ALB_ERROR INGRESS_DUMMY_TEMPLATE
   unset ALB_NAME
   unset ADDITIONAL_BALANCERS
   unset MOCK_ALIAS_PREFIX
@@ -198,6 +206,57 @@ mock_alb_rules() {
       *list-resource-record-sets*) echo "None" ;;
       *describe-load-balancers*--names* | *describe-listeners* | *describe-rules*)
         _mock_aws_elbv2_rule_count "$@"
+        ;;
+      *) return 1 ;;
+    esac
+  }
+  export -f aws
+}
+
+mock_render_tools() {
+  gomplate() {
+    local prev="" template="" out=""
+    for arg in "$@"; do
+      if [ "$prev" = "--file" ]; then template="$arg"; fi
+      if [ "$prev" = "--out" ]; then out="$arg"; fi
+      prev="$arg"
+    done
+    if [ ! -f "$template" ]; then return 1; fi
+    echo "$template $out" >> "$MOCK_GOMPLATE_LOG"
+    echo "rendered" > "$out"
+  }
+  export -f gomplate
+
+  np() {
+    echo "$*" >> "$MOCK_NP_LOG"
+    return 1
+  }
+  export -f np
+
+  export CONTEXT=$(echo "$CONTEXT" | jq '
+    . + {
+      account: {slug: "acc"},
+      namespace: {slug: "ns"},
+      application: {slug: "app"}
+    }
+  ')
+}
+
+mock_base_alb_missing() {
+  aws() {
+    case "$*" in
+      *list-resource-record-sets*) echo "None"; return 0 ;;
+      *describe-load-balancers*--names*)
+        case "${MOCK_BASE_ALB_ERROR:-LoadBalancerNotFound}" in
+          LoadBalancerNotFound)
+            echo "An error occurred (LoadBalancerNotFound) when calling the DescribeLoadBalancers operation: Load balancers '[co-balancer-public]' not found" >&2
+            return 254
+            ;;
+          *)
+            echo "An error occurred (${MOCK_BASE_ALB_ERROR}) when calling the DescribeLoadBalancers operation: User is not authorized" >&2
+            return 254
+            ;;
+        esac
         ;;
       *) return 1 ;;
     esac
@@ -637,6 +696,7 @@ mock_ingresses() {
   export CONTEXT=$(echo "$CONTEXT" | jq '
     .providers["scope-configurations"].networking.additional_public_balancers = ["in-flight-alb"]
   ')
+  mock_render_tools
 
   aws() {
     case "$*" in
@@ -679,6 +739,84 @@ mock_ingresses() {
   assert_contains "$output" "📋 ALB 'in-flight-alb': 0 rules"
   assert_contains "$output" "📝 Selected ALB 'in-flight-alb' (0 rules) over default 'co-balancer-public'"
   assert_contains "$output" "ALB_NAME=in-flight-alb"
+  [ -f "$OUTPUT_DIR/ingress-dummy-in-flight-alb.yaml" ]
+  [ ! -s "$MOCK_NP_LOG" ]
+}
+
+@test "resolve_balancer: renders the dummy ingress for a base ALB that does not exist in AWS" {
+  export INGRESS_VISIBILITY="internet-facing"
+  mock_render_tools
+  mock_base_alb_missing
+
+  run bash -c 'source "$SCRIPT"; echo "ALB_NAME=$ALB_NAME ALB_AUTOCREATED=${ALB_AUTOCREATED:-unset}"'
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "ALB_NAME=co-balancer-public ALB_AUTOCREATED=unset"
+  [ -f "$OUTPUT_DIR/ingress-dummy-co-balancer-public.yaml" ]
+  [ "$(wc -l < "$MOCK_GOMPLATE_LOG" | tr -d ' ')" = "1" ]
+  [ ! -s "$MOCK_NP_LOG" ]
+}
+
+@test "resolve_balancer: renders the dummy ingress for the private base ALB with internal visibility" {
+  export INGRESS_VISIBILITY="internal"
+  mock_render_tools
+  mock_base_alb_missing
+
+  run bash -c 'source "$SCRIPT"; echo "ALB_NAME=$ALB_NAME"'
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "ALB_NAME=co-balancer-private"
+  [ -f "$OUTPUT_DIR/ingress-dummy-co-balancer-private.yaml" ]
+}
+
+@test "resolve_balancer: does not render a dummy ingress when the ALB exists" {
+  export INGRESS_VISIBILITY="internet-facing"
+  mock_render_tools
+  mock_alb_rules "co-balancer-public 10"
+
+  run bash -c 'source "$SCRIPT"; echo "ALB_NAME=$ALB_NAME"'
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "ALB_NAME=co-balancer-public"
+  [ ! -s "$MOCK_GOMPLATE_LOG" ]
+  [ -z "$(ls "$OUTPUT_DIR")" ]
+}
+
+@test "resolve_balancer: does not treat an AWS AccessDenied as a missing ALB" {
+  export INGRESS_VISIBILITY="internet-facing"
+  export MOCK_BASE_ALB_ERROR="AccessDenied"
+  mock_render_tools
+  mock_base_alb_missing
+
+  run bash -c 'source "$SCRIPT"; echo "ALB_NAME=$ALB_NAME"'
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "Could not query rules for ALB 'co-balancer-public', skipping"
+  [ ! -s "$MOCK_GOMPLATE_LOG" ]
+  [ -z "$(ls "$OUTPUT_DIR")" ]
+}
+
+@test "resolve_balancer: does not render a dummy ingress for a missing ALB on non-route53 DNS" {
+  export INGRESS_VISIBILITY="internet-facing"
+  export DNS_TYPE="azure"
+  mock_render_tools
+  mock_base_alb_missing
+
+  source "$SCRIPT"
+
+  [ ! -s "$MOCK_GOMPLATE_LOG" ]
+}
+
+@test "resolve_balancer: fails when the dummy ingress of a missing ALB cannot be rendered" {
+  export INGRESS_VISIBILITY="internet-facing"
+  export INGRESS_DUMMY_TEMPLATE="$BATS_TEST_TMPDIR/nonexistent.tpl"
+  mock_render_tools
+  mock_base_alb_missing
+
+  run bash -c 'source "$SCRIPT"; echo "NEXT_STEP_RAN"'
+
+  assert_contains "$output" "Failed to render ingress-dummy template"
+  [[ "$output" != *NEXT_STEP_RAN* ]]
 }
 
 # =============================================================================
