@@ -67,7 +67,7 @@ _k8s_namespace_state() {
 }
 
 # Returns 0 when a namespace is trusted, 1 when not and 2 when it cannot be
-# read. Read actions pass only the container-orchestration value, so the
+# read. Some callers pass a narrower value (the scheduled_task actions), so the
 # configured namespace is also read as k8s/scope/build_context reads it.
 _k8s_namespace_is_trusted() {
   local name="$1" configured="$2"

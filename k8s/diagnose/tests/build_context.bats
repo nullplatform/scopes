@@ -45,6 +45,8 @@ setup() {
 }
 
 teardown() {
+  unset NAMESPACE_OVERRIDE
+  rm -f "${KUBECTL_ARGS_FILE:-}"
   rm -rf "$NP_OUTPUT_DIR"
   unset K8S_NAMESPACE SCOPE_ID NP_OUTPUT_DIR NP_ACTION_CONTEXT CONTEXT
   unset LABEL_SELECTOR SCOPE_LABEL_SELECTOR NAMESPACE ALB_CONTROLLER_NAMESPACE
@@ -472,4 +474,17 @@ run_build_context() {
   assert_contains "$log_content" "tail-42-honored"
 
   unset POD_LOG_TAIL_LINES
+}
+
+@test "build_context: the scope-configurations namespace wins over container-orchestration" {
+  export CONTEXT=$(echo "$CONTEXT" | jq '.providers["scope-configurations"] = {cluster: {namespace: "from-scope-config"}}')
+  run_build_context
+  assert_equal "$NAMESPACE" "from-scope-config"
+}
+
+@test "build_context: honors NAMESPACE_OVERRIDE when no provider sets a namespace" {
+  export CONTEXT='{"providers": {}}'
+  export NAMESPACE_OVERRIDE="from-channel"
+  run_build_context
+  assert_equal "$NAMESPACE" "from-channel"
 }
