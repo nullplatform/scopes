@@ -15,16 +15,16 @@ LOG_SELECTOR="nullplatform=true,application_id=$APPLICATION_ID"
 K8S_NAMESPACE=$(k8s_namespace_of_pods "$LOG_SELECTOR")
 K8S_NAMESPACE="${K8S_NAMESPACE:-nullplatform}"
 
-# Build the command with required parameters
-CMD="$KUBE_LOGGER_SCRIPT --namespace $K8S_NAMESPACE --application-id $APPLICATION_ID --scope-id $SCOPE_ID"
+# An array, not an eval'd string, so arguments reach kube-logger as given
+CMD=("$KUBE_LOGGER_SCRIPT" --namespace "$K8S_NAMESPACE" --application-id "$APPLICATION_ID" --scope-id "$SCOPE_ID")
 
 if [ -n "$DEPLOYMENT_ID" ]; then
-    CMD="$CMD --deployment-id $DEPLOYMENT_ID"
+    CMD+=(--deployment-id "$DEPLOYMENT_ID")
 fi
 
 # Add optional next page token
 if [ -n "$NEXT_PAGE_TOKEN" ]; then
-    CMD="$CMD --next-page-token $NEXT_PAGE_TOKEN"
+    CMD+=(--next-page-token "$NEXT_PAGE_TOKEN")
 fi
 
 # Add optional start time (convert from milliseconds to ISO format)
@@ -54,7 +54,7 @@ if [ -n "$START_TIME" ]; then
         fi
     fi
     
-    CMD="$CMD --start-time $ISO_DATE"
+    CMD+=(--start-time "$ISO_DATE")
 fi
 
-eval "$CMD"
+"${CMD[@]}"
