@@ -11,12 +11,12 @@ FROM public.ecr.aws/nullplatform/scopes/worker-bridge:2.0.9
 
 # apk tooling the k8s steps call. bash, jq, np, base64, curl, ca-certs ship in
 # the base. aws-cli 2.x, gomplate and yq are packaged on alpine.
-RUN apk add --no-cache aws-cli gomplate yq
+RUN apk add --no-cache aws-cli gomplate yq "sqlite-libs>=3.54.1-r0"
 
 # Pinned binaries not reliably packaged on alpine: kubectl.
 # NOTE: review/pin these versions to what the scopes actually target.
 ARG TARGETARCH
-ARG KUBECTL_VERSION=1.37.3
+ARG KUBECTL_VERSION=1.37.4
 RUN set -eux; \
     curl -fsSL -o /usr/local/bin/kubectl "https://dl.k8s.io/release/v${KUBECTL_VERSION}/bin/linux/${TARGETARCH}/kubectl"; \
     chmod +x /usr/local/bin/kubectl; \
