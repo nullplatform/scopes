@@ -747,6 +747,56 @@ teardown() {
   assert_contains "$output" "HTTP 502"
 }
 
+@test "wait_deployment_active: an Unhealthy event while the pod starts does not abort the wait under set -e" {
+  # The workflow runs the script with errexit. The first poll sees one
+  # Unhealthy event (the pod is still starting) and the second one sees the
+  # deployment ready: the wait must keep polling and succeed.
+  local polls_file="$BATS_TEST_TMPDIR/polls"
+  echo 0 > "$polls_file"
+
+  run bash -c "
+    sleep() { :; }
+    export -f sleep
+
+    kubectl() {
+      case \"\$*\" in
+        \"get deployment -n test-namespace -l deployment_id=deploy-456 -o jsonpath={.items[*].metadata.name}\")
+          echo 'd-scope-123-deploy-456'
+          ;;
+        \"get deployment\"*\"-o json\"*)
+          polls=\$(( \$(cat '$polls_file') + 1 ))
+          echo \"\$polls\" > '$polls_file'
+          if [ \"\$polls\" -ge 2 ]; then
+            echo '{\"spec\":{\"replicas\":1},\"status\":{\"availableReplicas\":1,\"updatedReplicas\":1,\"readyReplicas\":1}}'
+          else
+            echo '{\"spec\":{\"replicas\":1},\"status\":{\"availableReplicas\":0,\"updatedReplicas\":0,\"readyReplicas\":0}}'
+          fi
+          ;;
+        \"get pods -n test-namespace -l deployment_id=deploy-456 -o jsonpath\"*)
+          echo 'd-scope-123-deploy-456-abc'
+          ;;
+        \"get events\"*\"Pod\"*)
+          echo '{\"items\":[{\"lastTimestamp\":\"9999-12-31T23:59:59Z\",\"type\":\"Warning\",\"involvedObject\":{\"kind\":\"Pod\",\"name\":\"d-scope-123-deploy-456-abc\"},\"reason\":\"Unhealthy\",\"message\":\"Startup probe failed: HTTP probe failed with statuscode: 502\"}]}'
+          ;;
+        \"get events\"*) echo '{\"items\":[]}' ;;
+      esac
+    }
+    export -f kubectl
+
+    np() { echo '{\"status\":\"running\"}'; }
+    export -f np
+
+    export SERVICE_PATH='$SERVICE_PATH' K8S_NAMESPACE='$K8S_NAMESPACE'
+    export SCOPE_ID='$SCOPE_ID' DEPLOYMENT_ID='$DEPLOYMENT_ID'
+    export TIMEOUT=10 NP_API_KEY='$NP_API_KEY' SKIP_DEPLOYMENT_STATUS_CHECK='false'
+    bash -e '$BATS_TEST_DIRNAME/../wait_deployment_active'
+  "
+
+  [ "$status" -eq 0 ]
+  assert_contains "$output" "Startup probe"
+  [ "$(cat "$polls_file")" -ge 2 ]
+}
+
 @test "wait_deployment_active: a multi-word reason survives the reason list whole" {
   source "$BATS_TEST_DIRNAME/../wait_deployment_active" 2>/dev/null || true
   run bash -c "
