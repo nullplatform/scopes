@@ -5,8 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.22.5] - 2026-12-09
 - Fix: run-once scheduled task scopes with the `qualified` or `custom` naming strategy start their Job and report its result. The Job referenced its Secrets by the `ids` names, so its pod never started (`CreateContainerConfigError`), and the deploy waited for a Job of that name until it timed out
+
+## [1.22.4] - 2026-12-09
+- Security patch: the containers and scheduled-task images run kubectl 1.37.4 and sqlite-libs 3.54.1, which clears their remaining known vulnerabilities
 
 ## [1.22.3] - 2026-12-04
 - Security patch: the containers image no longer bundles OpenTofu and helm, which the scopes do not run, removing the vulnerabilities they carried

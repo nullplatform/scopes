@@ -7,10 +7,10 @@ FROM public.ecr.aws/nullplatform/scopes/worker-bridge:2.0.9
 # aws-cli: the k8s scope scripts this overlay runs on top of call `aws` (sts
 # assume-role first of all, then IAM and ECR); without it every action fails at
 # the assume_role step on AWS installs.
-RUN apk add --no-cache aws-cli gomplate
+RUN apk add --no-cache aws-cli gomplate "sqlite-libs>=3.54.1-r0"
 
 ARG TARGETARCH
-ARG KUBECTL_VERSION=1.37.3
+ARG KUBECTL_VERSION=1.37.4
 RUN curl -fsSL -o /usr/local/bin/kubectl "https://dl.k8s.io/release/v${KUBECTL_VERSION}/bin/linux/${TARGETARCH}/kubectl" \
  && chmod +x /usr/local/bin/kubectl \
  && kubectl version --client
