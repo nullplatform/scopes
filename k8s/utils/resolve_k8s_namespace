@@ -67,6 +67,7 @@ _k8s_namespace_state() {
 }
 
 # Every fixed namespace the configuration sets, one per line, not only the one
+# (callers must not overwrite NAMESPACE_OVERRIDE or K8S_NAMESPACE before resolving)
 # k8s_configured_namespace picks: a scope placed under one source stays found
 # when another source names a different namespace. Patterns are skipped; a
 # rendered namespace is trusted only by its label.
