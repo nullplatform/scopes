@@ -178,3 +178,58 @@ teardown() {
   [ ! -e "$marker" ]
   grep -qxF -- "[$NEXT_PAGE_TOKEN]" "$STUB_ROOT/argv"
 }
+
+# =============================================================================
+# Scope in another cluster (TELEMETRY_REQUIRE_SCOPE_IN_CLUSTER)
+# =============================================================================
+
+# kubectl answers the scope lookup from MOCK_SCOPE_NS, or fails with MOCK_KUBECTL_ERROR
+mock_scope_lookup() {
+  kubectl() {
+    [ -z "${MOCK_KUBECTL_ERROR:-}" ] || { echo "$MOCK_KUBECTL_ERROR" >&2; return 1; }
+    case "$*" in
+      "get deployments,services,cronjobs,jobs"*) printf '%b' "${MOCK_SCOPE_NS:-}" ;;
+      *) return 1 ;;
+    esac
+  }
+  export -f kubectl
+}
+
+@test "log: off by default, a scope with no objects here still reads logs" {
+  mock_scope_lookup
+
+  run bash "$LOG_SCRIPT"
+  [ "$status" -eq 0 ]
+  assert_contains "$output" "--scope-id 2075362883"
+}
+
+@test "log: when required, fails for a scope this cluster does not run" {
+  mock_scope_lookup
+  export TELEMETRY_REQUIRE_SCOPE_IN_CLUSTER=true
+
+  run bash "$LOG_SCRIPT"
+  [ "$status" -eq 1 ]
+  assert_contains "$output" "scope 2075362883 has no deployments, services, cronjobs or jobs in this cluster"
+  [[ "$output" != *"--scope-id"* ]]
+}
+
+@test "log: when required, reads logs for a scope this cluster runs" {
+  mock_scope_lookup
+  export TELEMETRY_REQUIRE_SCOPE_IN_CLUSTER=true
+  export MOCK_SCOPE_NS="payments\n"
+
+  run bash "$LOG_SCRIPT"
+  [ "$status" -eq 0 ]
+  assert_contains "$output" "--scope-id 2075362883"
+}
+
+@test "log: when required, a failed lookup still reads logs and warns" {
+  mock_scope_lookup
+  export TELEMETRY_REQUIRE_SCOPE_IN_CLUSTER=true
+  export MOCK_KUBECTL_ERROR="forbidden"
+
+  run bash "$LOG_SCRIPT"
+  [ "$status" -eq 0 ]
+  assert_contains "$output" "could not check whether scope 2075362883 runs in this cluster"
+  assert_contains "$output" "--scope-id 2075362883"
+}

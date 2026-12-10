@@ -144,6 +144,24 @@ k8s_namespace_of_pods() {
   kubectl get pods -A -l "$1" -o jsonpath='{.items[0].metadata.namespace}' 2>/dev/null || true
 }
 
+# Whether this cluster holds any object of the scope. Telemetry reads (logs,
+# metrics) carry no scope dimensions and reach the agent of every cluster; with
+# TELEMETRY_REQUIRE_SCOPE_IN_CLUSTER=true, the ones without the scope refuse the
+# read. Returns 1 only when the lookup succeeds and finds nothing; a failed
+# lookup warns and returns 0, as do an empty scope id and the default (off).
+k8s_scope_runs_here() {
+  [ "${TELEMETRY_REQUIRE_SCOPE_IN_CLUSTER:-false}" = "true" ] || return 0
+  [ -n "${1:-}" ] || return 0
+  if ! _k8s_kubectl get deployments,services,cronjobs,jobs -A -l "scope_id=$1" \
+    -o jsonpath='{range .items[*]}{.metadata.namespace}{"\n"}{end}'; then
+    echo "Warning: could not check whether scope $1 runs in this cluster, answering anyway: $K8S_ERR" >&2
+    return 0
+  fi
+  [ -n "$K8S_OUT" ] && return 0
+  echo "Error: scope $1 has no deployments, services, cronjobs or jobs in this cluster (TELEMETRY_REQUIRE_SCOPE_IN_CLUSTER=true)" >&2
+  return 1
+}
+
 resolve_k8s_namespace() {
   local configured="$1" scope_id="${2:-}" name ns trust trusted="" untrusted=""
   export K8S_NAMESPACE_RENDERED=false

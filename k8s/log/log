@@ -14,6 +14,8 @@ fi
 
 source "${SERVICE_PATH:-$(dirname "$0")/..}/utils/resolve_k8s_namespace"
 
+k8s_scope_runs_here "$SCOPE_ID" || exit 1
+
 # Pods may run outside the configured namespace: look them up first
 LOG_SELECTOR="nullplatform=true,application_id=$APPLICATION_ID"
 [ -n "$SCOPE_ID" ] && LOG_SELECTOR="$LOG_SELECTOR,scope_id=$SCOPE_ID"
