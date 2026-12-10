@@ -13,12 +13,13 @@ setup() {
   export PROMETHEUS_URL="http://prometheus.example.com"
   export CONTEXT='{"arguments":{"scope_id":"2075362883","application_id":"26611171","metric":"http.rpm"}}'
 
-  # kubectl lists the scope's objects in MOCK_SCOPE_NS
+  # kubectl lists the scope's objects in MOCK_SCOPE_NS, or fails with MOCK_KUBECTL_ERROR
   STUB_BIN="$(mktemp -d)"
-  printf '#!/usr/bin/env bash\ncase "$*" in "get deployments,services,cronjobs,jobs"*) printf "%%b" "$MOCK_SCOPE_NS" ;; esac\n' > "$STUB_BIN/kubectl"
+  printf '#!/usr/bin/env bash\n[ -z "$MOCK_KUBECTL_ERROR" ] || { echo "$MOCK_KUBECTL_ERROR" >&2; exit 1; }\ncase "$*" in "get deployments,services,cronjobs,jobs"*) printf "%%b" "$MOCK_SCOPE_NS" ;; esac\n' > "$STUB_BIN/kubectl"
   chmod +x "$STUB_BIN/kubectl"
   export PATH="$STUB_BIN:$PATH"
   export MOCK_SCOPE_NS=""
+  unset MOCK_KUBECTL_ERROR
   unset TELEMETRY_REQUIRE_SCOPE_IN_CLUSTER
 }
 
@@ -43,7 +44,7 @@ run_build_context() {
 
   run run_build_context
   [ "$status" -eq 1 ]
-  assert_contains "$output" "scope 2075362883 is not deployed in this cluster"
+  assert_contains "$output" "scope 2075362883 has no deployments, services, cronjobs or jobs in this cluster"
   [[ "$output" != *"metric=http.rpm"* ]]
 }
 
@@ -53,5 +54,15 @@ run_build_context() {
 
   run run_build_context
   [ "$status" -eq 0 ]
+  assert_contains "$output" "metric=http.rpm"
+}
+
+@test "build_context: when required, a failed lookup still queries metrics and warns" {
+  export TELEMETRY_REQUIRE_SCOPE_IN_CLUSTER=true
+  export MOCK_KUBECTL_ERROR="forbidden"
+
+  run run_build_context
+  [ "$status" -eq 0 ]
+  assert_contains "$output" "could not check whether scope 2075362883 runs in this cluster"
   assert_contains "$output" "metric=http.rpm"
 }

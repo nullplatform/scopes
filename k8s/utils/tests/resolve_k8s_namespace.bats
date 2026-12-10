@@ -467,6 +467,7 @@ assert_no_namespace_read() {
   export TELEMETRY_REQUIRE_SCOPE_IN_CLUSTER=true
   run k8s_scope_runs_here "scope-1"
   [ "$status" -eq 1 ]
+  assert_contains "$output" "scope scope-1 has no deployments, services, cronjobs or jobs in this cluster"
 }
 
 @test "k8s_scope_runs_here: succeeds when the lookup fails, as it cannot tell" {
@@ -474,6 +475,7 @@ assert_no_namespace_read() {
   export MOCK_LOOKUP_ERROR="forbidden"
   run k8s_scope_runs_here "scope-1"
   [ "$status" -eq 0 ]
+  assert_contains "$output" "could not check whether scope scope-1 runs in this cluster"
 }
 
 @test "k8s_scope_runs_here: without a scope id it never calls kubectl" {
