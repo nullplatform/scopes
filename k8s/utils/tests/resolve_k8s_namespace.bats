@@ -129,11 +129,37 @@ assert_no_namespace_read() {
   CONTEXT=$(echo "$CONTEXT" | jq '.providers["scope-configurations"].cluster.namespace = "apps"')
   export MOCK_SCOPE_NS="apps"
 
-  # read actions pass only the container-orchestration value
+  # some callers pass a narrower value
   resolve_k8s_namespace "nullplatform"
 
   assert_equal "$K8S_NAMESPACE" "apps"
   assert_no_namespace_read
+}
+
+@test "resolve_k8s_namespace: a scope in the container-orchestration namespace stays there when scope-configurations names another one" {
+  CONTEXT=$(echo "$CONTEXT" | jq '
+    .providers["container-orchestration"].cluster.namespace = "apps"
+    | .providers["scope-configurations"].cluster.namespace = "team-a"')
+  export MOCK_SCOPE_NS="apps"
+  export MOCK_NAMESPACES="apps="
+
+  # day-2 actions pass the value k8s_configured_namespace picks
+  resolve_k8s_namespace "team-a"
+
+  assert_equal "$K8S_NAMESPACE" "apps"
+  assert_no_namespace_read
+}
+
+@test "resolve_k8s_namespace: a pattern in the configuration trusts no namespace by name" {
+  CONTEXT=$(echo "$CONTEXT" | jq '.providers["container-orchestration"].cluster.namespace = "{.namespace.slug}"')
+  export MOCK_SCOPE_NS="payments"
+  export MOCK_NAMESPACES="payments="
+
+  run resolve_k8s_namespace "apps"
+
+  [ "$status" -eq 1 ]
+  assert_contains "$output" "has objects only in namespaces not managed by nullplatform: payments"
+  assert_equal "$(cat "$FAILURE_LOG")" "NamespaceNotManaged"
 }
 
 @test "resolve_k8s_namespace: the configured namespace is also read from NAMESPACE_OVERRIDE and K8S_NAMESPACE" {
