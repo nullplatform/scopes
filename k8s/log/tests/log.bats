@@ -16,21 +16,21 @@ setup() {
   arch="$(uname -m)"
   [ "$arch" = "aarch64" ] && arch="arm64"
   mkdir -p "$STUB_ROOT/log/kube-logger-go/bin/$platform"
-  printf '#!/usr/bin/env bash\necho "$@"\n' > "$STUB_ROOT/log/kube-logger-go/bin/$platform/exec-$arch"
+  # Echoes its arguments, and writes one per line to argv so tests can tell them apart
+  printf '#!/usr/bin/env bash\necho "$@"\nprintf "[%%s]\\n" "$@" > "%s/argv"\n' "$STUB_ROOT" > "$STUB_ROOT/log/kube-logger-go/bin/$platform/exec-$arch"
   chmod +x "$STUB_ROOT/log/kube-logger-go/bin/$platform/exec-$arch"
 
-  export SERVICE_PATH="$STUB_ROOT"
-  mkdir -p "$STUB_ROOT/utils" "$STUB_ROOT/naming"
-  cp "$PROJECT_ROOT/k8s/utils/resolve_k8s_namespace" "$PROJECT_ROOT/k8s/utils/get_config_value" "$STUB_ROOT/utils/"
-  cp "$PROJECT_ROOT/k8s/naming/resolve_names" "$STUB_ROOT/naming/"
+  # The script reads the namespace helpers from SERVICE_PATH
+  ln -s "$PROJECT_ROOT/k8s/utils" "$STUB_ROOT/utils"
+  ln -s "$PROJECT_ROOT/k8s/naming" "$STUB_ROOT/naming"
 
-  # kubectl lists the scope's objects in MOCK_SCOPE_NS, or fails with MOCK_KUBECTL_ERROR and no pods
-  mkdir -p "$STUB_ROOT/bin"
-  printf '#!/usr/bin/env bash\n[ -z "$MOCK_KUBECTL_ERROR" ] || { echo "$MOCK_KUBECTL_ERROR" >&2; exit 1; }\ncase "$*" in "get deployments,services,cronjobs,jobs"*) printf "%%b" "$MOCK_SCOPE_NS" ;; esac\n' > "$STUB_ROOT/bin/kubectl"
-  chmod +x "$STUB_ROOT/bin/kubectl"
-  export PATH="$STUB_ROOT/bin:$PATH"
-  export MOCK_SCOPE_NS=""
-  unset MOCK_KUBECTL_ERROR
+  unset NAMESPACE_OVERRIDE FILTER_PATTERN NEXT_PAGE_TOKEN DEPLOYMENT_ID INSTANCE_ID LIMIT
+
+  # No cluster: the pod lookup finds nothing and the namespace falls back
+  kubectl() { return 1; }
+  export -f kubectl
+
+  export SERVICE_PATH="$STUB_ROOT"
   export APPLICATION_ID="26611171"
   export SCOPE_ID="2075362883"
 
@@ -40,7 +40,9 @@ setup() {
 
 teardown() {
   unset -f epoch_ms_to_iso 2>/dev/null || true
-  unset SERVICE_PATH APPLICATION_ID SCOPE_ID START_TIME END_TIME TELEMETRY_REQUIRE_SCOPE_IN_CLUSTER MOCK_SCOPE_NS 2>/dev/null || true
+  unset SERVICE_PATH APPLICATION_ID SCOPE_ID START_TIME END_TIME 2>/dev/null || true
+  unset NAMESPACE_OVERRIDE FILTER_PATTERN NEXT_PAGE_TOKEN DEPLOYMENT_ID INSTANCE_ID LIMIT 2>/dev/null || true
+  unset -f kubectl 2>/dev/null || true
   [ -n "$STUB_ROOT" ] && rm -rf "$STUB_ROOT"
 }
 
@@ -99,15 +101,110 @@ teardown() {
 }
 
 # =============================================================================
+# Namespace
+# =============================================================================
+@test "log: falls back to the nullplatform namespace when no pod is found" {
+  run bash "$LOG_SCRIPT"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"No such file"* ]]
+  grep -qxF -- '[nullplatform]' "$STUB_ROOT/argv"
+}
+
+@test "log: reads from the namespace the scope's pods run in" {
+  kubectl() { echo "apps-team"; }
+  export -f kubectl
+  export NAMESPACE_OVERRIDE="override"
+
+  run bash "$LOG_SCRIPT"
+  [ "$status" -eq 0 ]
+  assert_contains "$output" "--namespace apps-team"
+}
+
+# =============================================================================
+# Arguments reach kube-logger as given, never parsed again by the shell
+# =============================================================================
+@test "log: each argument reaches kube-logger as a single value" {
+  export DEPLOYMENT_ID="d 1" INSTANCE_ID="i 1" LIMIT="10" NEXT_PAGE_TOKEN="t 1" FILTER_PATTERN="a b"
+
+  run bash "$LOG_SCRIPT"
+  [ "$status" -eq 0 ]
+  for value in "[2075362883]" "[d 1]" "[i 1]" "[10]" "[t 1]" "[a b]"; do
+    grep -qxF -- "$value" "$STUB_ROOT/argv"
+  done
+}
+
+@test "log: omits the optional flags that have no value" {
+  run bash "$LOG_SCRIPT"
+  [ "$status" -eq 0 ]
+  for flag in --deployment-id --next-page-token --filter --instance-id --limit --start-time --end-time; do
+    ! grep -qxF -- "[$flag]" "$STUB_ROOT/argv" || false
+  done
+}
+
+@test "log: a filter pattern with shell syntax reaches kube-logger verbatim" {
+  export FILTER_PATTERN='cost is $HOME and "quoted"'
+
+  run bash "$LOG_SCRIPT"
+  [ "$status" -eq 0 ]
+  grep -qxF -- '[cost is $HOME and "quoted"]' "$STUB_ROOT/argv"
+}
+
+@test "log: a filter pattern with an unbalanced quote reaches kube-logger verbatim" {
+  local marker="$STUB_ROOT/marker"
+  export FILTER_PATTERN="a\"; touch $marker; \""
+
+  run bash "$LOG_SCRIPT"
+  [ "$status" -eq 0 ]
+  [ ! -e "$marker" ]
+  grep -qxF -- "[$FILTER_PATTERN]" "$STUB_ROOT/argv"
+}
+
+@test "log: a NAMESPACE_OVERRIDE with shell metacharacters reaches kube-logger verbatim" {
+  local marker="$STUB_ROOT/marker"
+  export NAMESPACE_OVERRIDE="ns1; touch $marker"
+
+  run bash "$LOG_SCRIPT"
+  [ "$status" -eq 0 ]
+  [ ! -e "$marker" ]
+  grep -qxF -- "[$NAMESPACE_OVERRIDE]" "$STUB_ROOT/argv"
+}
+
+@test "log: a next page token with shell metacharacters reaches kube-logger verbatim" {
+  local marker="$STUB_ROOT/marker"
+  export NEXT_PAGE_TOKEN="tok\$(touch $marker)"
+
+  run bash "$LOG_SCRIPT"
+  [ "$status" -eq 0 ]
+  [ ! -e "$marker" ]
+  grep -qxF -- "[$NEXT_PAGE_TOKEN]" "$STUB_ROOT/argv"
+}
+
+# =============================================================================
 # Scope in another cluster (TELEMETRY_REQUIRE_SCOPE_IN_CLUSTER)
 # =============================================================================
+
+# kubectl answers the scope lookup from MOCK_SCOPE_NS, or fails with MOCK_KUBECTL_ERROR
+mock_scope_lookup() {
+  kubectl() {
+    [ -z "${MOCK_KUBECTL_ERROR:-}" ] || { echo "$MOCK_KUBECTL_ERROR" >&2; return 1; }
+    case "$*" in
+      "get deployments,services,cronjobs,jobs"*) printf '%b' "${MOCK_SCOPE_NS:-}" ;;
+      *) return 1 ;;
+    esac
+  }
+  export -f kubectl
+}
+
 @test "log: off by default, a scope with no objects here still reads logs" {
+  mock_scope_lookup
+
   run bash "$LOG_SCRIPT"
   [ "$status" -eq 0 ]
   assert_contains "$output" "--scope-id 2075362883"
 }
 
 @test "log: when required, fails for a scope this cluster does not run" {
+  mock_scope_lookup
   export TELEMETRY_REQUIRE_SCOPE_IN_CLUSTER=true
 
   run bash "$LOG_SCRIPT"
@@ -117,6 +214,7 @@ teardown() {
 }
 
 @test "log: when required, reads logs for a scope this cluster runs" {
+  mock_scope_lookup
   export TELEMETRY_REQUIRE_SCOPE_IN_CLUSTER=true
   export MOCK_SCOPE_NS="payments\n"
 
@@ -126,6 +224,7 @@ teardown() {
 }
 
 @test "log: when required, a failed lookup still reads logs and warns" {
+  mock_scope_lookup
   export TELEMETRY_REQUIRE_SCOPE_IN_CLUSTER=true
   export MOCK_KUBECTL_ERROR="forbidden"
 

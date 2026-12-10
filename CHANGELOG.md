@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+- Fix: k8s and scheduled task scope logs pass their arguments to kube-logger as given, without a second round of shell parsing. A filter containing `$` or `"` used to reach it altered
+- Fix: restart, pause/resume autoscaling, set instances, kill instance and diagnose of a k8s scope fall back to the namespace the deployment is configured with, the scope-configurations provider and `NAMESPACE_OVERRIDE` included, when the scope's objects cannot be found or listed. They used to fall back to the container-orchestration provider or `K8S_NAMESPACE` only. Diagnose also looks the scope up by its id when the context does not carry it
+- Fix: a k8s scope placed in a namespace one configuration source names keeps being found there when another source names a different namespace, for deployments and day-2 actions alike. Only the namespace of the source that takes precedence used to count, so a scope in a namespace without the `nullplatform=true` label failed with `NamespaceNotManaged`
 - k8s and scheduled task scopes can refuse log and metric reads for a scope this cluster does not run (`TELEMETRY_REQUIRE_SCOPE_IN_CLUSTER=true`, off by default), so organizations with several clusters get the answer of the cluster that runs it
 
 ## [1.22.5] - 2026-12-09
