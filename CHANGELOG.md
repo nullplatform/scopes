@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+- k8s and scheduled task scopes can refuse log and metric reads for a scope this cluster does not run (`TELEMETRY_REQUIRE_SCOPE_IN_CLUSTER=true`, off by default), so organizations with several clusters get the logs and metrics of the cluster that runs the scope instead of an empty answer from another one
+
 ## [1.22.5] - 2026-12-09
 - Fix: run-once scheduled task scopes with the `qualified` or `custom` naming strategy start their Job and report its result. The Job referenced its Secrets by the `ids` names, so its pod never started (`CreateContainerConfigError`), and the deploy waited for a Job of that name until it timed out
 

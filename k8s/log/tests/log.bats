@@ -20,6 +20,16 @@ setup() {
   chmod +x "$STUB_ROOT/log/kube-logger-go/bin/$platform/exec-$arch"
 
   export SERVICE_PATH="$STUB_ROOT"
+  mkdir -p "$STUB_ROOT/utils" "$STUB_ROOT/naming"
+  cp "$PROJECT_ROOT/k8s/utils/resolve_k8s_namespace" "$PROJECT_ROOT/k8s/utils/get_config_value" "$STUB_ROOT/utils/"
+  cp "$PROJECT_ROOT/k8s/naming/resolve_names" "$STUB_ROOT/naming/" 2>/dev/null || true
+
+  # kubectl lists the scope's objects in MOCK_SCOPE_NS and no pods
+  mkdir -p "$STUB_ROOT/bin"
+  printf '#!/usr/bin/env bash\ncase "$*" in "get deployments,services,cronjobs,jobs"*) printf "%%b" "$MOCK_SCOPE_NS" ;; esac\n' > "$STUB_ROOT/bin/kubectl"
+  chmod +x "$STUB_ROOT/bin/kubectl"
+  export PATH="$STUB_ROOT/bin:$PATH"
+  export MOCK_SCOPE_NS=""
   export APPLICATION_ID="26611171"
   export SCOPE_ID="2075362883"
 
@@ -29,7 +39,7 @@ setup() {
 
 teardown() {
   unset -f epoch_ms_to_iso 2>/dev/null || true
-  unset SERVICE_PATH APPLICATION_ID SCOPE_ID START_TIME END_TIME 2>/dev/null || true
+  unset SERVICE_PATH APPLICATION_ID SCOPE_ID START_TIME END_TIME TELEMETRY_REQUIRE_SCOPE_IN_CLUSTER MOCK_SCOPE_NS 2>/dev/null || true
   [ -n "$STUB_ROOT" ] && rm -rf "$STUB_ROOT"
 }
 
@@ -85,4 +95,31 @@ teardown() {
   run bash "$LOG_SCRIPT"
   [ "$status" -ne 0 ]
   [[ "$output" != *"--start-time"* ]]
+}
+
+# =============================================================================
+# Scope in another cluster (TELEMETRY_REQUIRE_SCOPE_IN_CLUSTER)
+# =============================================================================
+@test "log: off by default, a scope with no objects here still reads logs" {
+  run bash "$LOG_SCRIPT"
+  [ "$status" -eq 0 ]
+  assert_contains "$output" "--scope-id 2075362883"
+}
+
+@test "log: when required, fails for a scope this cluster does not run" {
+  export TELEMETRY_REQUIRE_SCOPE_IN_CLUSTER=true
+
+  run bash "$LOG_SCRIPT"
+  [ "$status" -eq 1 ]
+  assert_contains "$output" "scope 2075362883 is not deployed in this cluster"
+  [[ "$output" != *"--scope-id"* ]]
+}
+
+@test "log: when required, reads logs for a scope this cluster runs" {
+  export TELEMETRY_REQUIRE_SCOPE_IN_CLUSTER=true
+  export MOCK_SCOPE_NS="payments\n"
+
+  run bash "$LOG_SCRIPT"
+  [ "$status" -eq 0 ]
+  assert_contains "$output" "--scope-id 2075362883"
 }

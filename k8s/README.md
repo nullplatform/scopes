@@ -297,6 +297,7 @@ Advanced configuration options.
 | Variable | Description | Scope Configuration Property |
 |----------|-------------|------------------------------|
 | **K8S_MODIFIERS** | JSON string with dynamic modifications to Kubernetes objects | `object_modifiers` |
+| **TELEMETRY_REQUIRE_SCOPE_IN_CLUSTER** | `true` makes log and metric reads fail for a scope with no deployments, services, cronjobs or jobs in this cluster. Set it on every agent of an organization with several clusters: telemetry requests carry no scope dimensions and reach every cluster, and an empty answer from a cluster without the scope can hide the real one. Default `false` | _environment variable_ |
 
 ## Create Form Variables
 
