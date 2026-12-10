@@ -4,6 +4,8 @@
 # =============================================================================
 
 setup() {
+  # A NAMESPACE_OVERRIDE exported by the caller would change the expected fallback
+  unset NAMESPACE_OVERRIDE
   # Get project root directory
   export PROJECT_ROOT="$(cd "$BATS_TEST_DIRNAME/../../.." && pwd)"
 

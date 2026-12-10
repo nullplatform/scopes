@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 - Fix: run-once scheduled task scopes with the `qualified` or `custom` naming strategy start their Job and report its result. The Job referenced its Secrets by the `ids` names, so its pod never started (`CreateContainerConfigError`), and the deploy waited for a Job of that name until it timed out
 - Fix: k8s and scheduled task scope logs pass their arguments to kube-logger as given, without a second round of shell parsing. A filter containing `$` or `"` used to reach it altered
-- Fix: restart, pause/resume autoscaling, set instances, kill instance and diagnose of a k8s scope fall back to the namespace the deployment is configured with, the scope-configurations provider and `NAMESPACE_OVERRIDE` included, when the scope's objects cannot be found or listed. They used to fall back to the container-orchestration provider or `K8S_NAMESPACE` only
+- Fix: restart, pause/resume autoscaling, set instances, kill instance and diagnose of a k8s scope fall back to the namespace the deployment is configured with, the scope-configurations provider and `NAMESPACE_OVERRIDE` included, when the scope's objects cannot be found or listed. They used to fall back to the container-orchestration provider or `K8S_NAMESPACE` only. Diagnose also looks the scope up by its id when the context does not carry it
 
 ## [1.22.3] - 2026-12-04
 - Security patch: the containers image no longer bundles OpenTofu and helm, which the scopes do not run, removing the vulnerabilities they carried

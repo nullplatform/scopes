@@ -4,6 +4,8 @@
 # =============================================================================
 
 setup() {
+  # A NAMESPACE_OVERRIDE exported by the caller would change the expected fallback
+  unset NAMESPACE_OVERRIDE
   export PROJECT_ROOT="$(cd "$BATS_TEST_DIRNAME/../../.." && pwd)"
   source "$PROJECT_ROOT/testing/assertions.sh"
   log() { if [ "$1" = "error" ]; then echo "$2" >&2; else echo "$2"; fi; }

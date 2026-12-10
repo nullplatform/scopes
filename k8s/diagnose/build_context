@@ -7,7 +7,7 @@ NAMESPACE=$(k8s_configured_namespace)
 _DIAGNOSE_K8S_NAMESPACE="${K8S_NAMESPACE:-}"
 # The resolver logs why it refuses; diagnose still runs, in the scope pods'
 # namespace or the configured one, since broken states are what it is run for
-if ! resolve_k8s_namespace "$NAMESPACE"; then
+if ! resolve_k8s_namespace "$NAMESPACE" "$SCOPE_ID"; then
   K8S_NAMESPACE=$(k8s_namespace_of_pods "nullplatform=true,scope_id=$SCOPE_ID")
   K8S_NAMESPACE="${K8S_NAMESPACE:-$NAMESPACE}"
   log warn "⚠️  Diagnosing namespace '$K8S_NAMESPACE' although the scope's namespace could not be resolved"
