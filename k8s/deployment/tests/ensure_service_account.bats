@@ -17,8 +17,10 @@ setup() {
   export SERVICE_ACCOUNT_TEMPLATE="/templates/service-account.yaml.tpl"
   export CONTEXT='{"scope":{"id":"555","dimensions":{"environment":"Staging"}},"application":{"id":"123"}}'
 
-  # No service account yet: the scope predates gke mode.
-  kubectl() { return 0; }
+  # No service account yet: the scope predates gke mode. An apply keeps a copy
+  # of the manifest, to assert on it.
+  export APPLIED="$BATS_TEST_TMPDIR/applied.json"
+  kubectl() { if [ "$1" = "apply" ]; then cp "$3" "$APPLIED"; fi; return 0; }
   export -f kubectl
   # Write the context gomplate would render, to assert on it.
   gomplate() {
@@ -59,7 +61,7 @@ teardown() {
   export IAM='{"ENABLED":true,"MODE":"gke","DIMENSION":"environment"}'
   run bash -c 'source "$SCRIPT"'
   assert_equal "$status" "0"
-  local file="$OUTPUT_DIR/service_account-555.yaml"
+  local file="$APPLIED"
   [ -f "$file" ]
   assert_equal "$(jq -r .service_account_name "$file")" "np-123-staging"
   assert_equal "$(jq -r .k8s_namespace "$file")" "nullplatform"
@@ -72,7 +74,7 @@ teardown() {
   export CONTEXT='{"k8s_namespace":"apps","scope":{"id":"555","dimensions":{"environment":"dev"}},"application":{"id":"123"}}'
   run bash -c 'source "$SCRIPT"'
   assert_equal "$status" "0"
-  assert_equal "$(jq -r .k8s_namespace "$OUTPUT_DIR/service_account-555.yaml")" "apps"
+  assert_equal "$(jq -r .k8s_namespace "$APPLIED")" "apps"
 }
 
 @test "ensure_service_account: gke mode refuses a service account of another application" {
@@ -99,4 +101,33 @@ teardown() {
     assert_contains "$output" "action:apply"
     assert_contains "$output" "a failing command did not stop the next step"
   done
+}
+
+@test "ensure_service_account: gke mode applies the service account and leaves no manifest for the apply step" {
+  export IAM='{"ENABLED":true,"MODE":"gke"}'
+  run bash -c 'source "$SCRIPT"'
+  assert_equal "$status" "0"
+  [ -f "$APPLIED" ]
+  assert_contains "$output" "✅ Service account 'nullplatform/np-123-staging' applied"
+  assert_equal "$(ls "$OUTPUT_DIR")" ""
+}
+
+@test "ensure_service_account: a service account that cannot be applied fails the deployment and leaves nothing behind for a rollback" {
+  export IAM='{"ENABLED":true,"MODE":"gke"}'
+  kubectl() { if [ "$1" = "apply" ]; then echo "forbidden" >&2; return 1; fi; return 0; }
+  export -f kubectl
+  run bash -c 'source "$SCRIPT"'
+  assert_equal "$status" "1"
+  assert_contains "$output" "❌ Failed to apply service account 'nullplatform/np-123-staging': forbidden"
+  assert_contains "$output" "Check that the agent can create and patch serviceaccounts in 'nullplatform'"
+  assert_equal "$(ls "$OUTPUT_DIR")" ""
+
+  # The rollback's apply step runs over the same directory and applies the rest.
+  echo "apiVersion: v1" > "$OUTPUT_DIR/ingress-555-8.yaml"
+  export KUBECTL_LOG="$BATS_TEST_TMPDIR/kubectl.log"
+  kubectl() { basename "$3" >> "$KUBECTL_LOG"; return 0; }
+  export -f kubectl
+  ACTION=apply DRY_RUN=false SERVICE_PATH="$PROJECT_ROOT/k8s" MANIFEST_BACKUP='{"ENABLED":"false"}' run bash "$PROJECT_ROOT/k8s/apply_templates"
+  assert_equal "$status" "0"
+  assert_equal "$(cat "$KUBECTL_LOG")" "ingress-555-8.yaml"
 }
