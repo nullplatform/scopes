@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 - k8s scopes can run under a Kubernetes service account for GKE Workload Identity with `IAM.MODE: gke`: no AWS calls, no IAM role and no EKS annotation. The service account is shared by the scopes of an application in an environment and named `np-<application id>-<environment>`, where the environment is the lowercased value of the scope dimension in `IAM.DIMENSION` (default `environment`, which must match the service's `identity_dimension`). A value that is not a DNS-1123 label, or a name over 63 characters, fails. A service can grant GCP roles to the service account's Workload Identity principal when it is linked, before the scope exists. Deleting the last scope of the application with that dimension value deletes the service account; if the scopes cannot be listed it is kept with a warning
+- Fix: k8s deployments no longer fail and roll back when the new pod reports an `Unhealthy` event while it starts (for example a startup probe that fails before the app listens). The wait stopped on the first such event instead of polling until the pod was ready
 
 ## [1.22.1] - 2026-11-27
 - k8s scopes can create their IAM role under another IAM path with `IAM.PATH` (default `/nullplatform/custom-scopes/`)
