@@ -496,6 +496,20 @@ gke_delete_setup() {
   done
 }
 
+@test "build_service_account: gke on delete keeps the service account when a listed scope has no dimensions" {
+  gke_delete_setup
+  for other in '{"id":456,"status":"active"}' '{"id":456,"status":"active","dimensions":null}'; do
+    export MOCK_SCOPES="[{\"id\":123,\"status\":\"deleting\",\"dimensions\":{\"environment\":\"production\"}},$other]"
+
+    run bash -c 'source "$SCRIPT"'
+
+    assert_equal "$status" "0"
+    assert_contains "$output" "⚠️  Keeping service account 'np-42-production': could not tell whether other scopes of application 42 in 'production' use it"
+    assert_contains "$output" "scope 456 has no dimensions"
+    assert_equal "$(ls "$OUTPUT_DIR")" ""
+  done
+}
+
 @test "build_service_account: gke on delete keeps a service account labelled for another application or environment" {
   gke_delete_setup
   export MOCK_SCOPES='[]'
