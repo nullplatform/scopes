@@ -120,6 +120,12 @@ while IFS= read -r TEMPLATE_FILE; do
          log error "      - Raise KUBECTL_DELETE_TIMEOUT_SECONDS if the controller only needs more time"
        fi
        [[ -n "$TRACE_STEP_KEY" ]] && command -v np_scope_step_end >/dev/null 2>&1 && np_scope_step_end 1
+       # Without its service account Kubernetes refuses the deployment's pods.
+       if [[ "$ACTION" == "apply" ]] && [[ -n "${DEPLOYMENT_ID:-}" ]] && [[ "$FILENAME" == service_account-* ]]; then
+         log error "   🔧 How to fix:"
+         log error "      - Check that the agent can create and patch serviceaccounts in namespace ${K8S_NAMESPACE:-<namespace>}"
+         exit 1
+       fi
      fi
      TRACE_STEP_KEY=""
    fi

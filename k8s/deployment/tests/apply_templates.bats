@@ -312,6 +312,24 @@ teardown() {
   [ "$(cat "$OUTPUT_DIR/kubectl.log")" = "service_account-1.yaml" ]
 }
 
+@test "apply_templates: a deployment fails when its service account cannot be applied" {
+  export DEPLOYMENT_ID="2"
+  for name in deployment-1-2 service_account-1; do
+    echo "apiVersion: v1" > "$OUTPUT_DIR/$name.yaml"
+  done
+  kubectl() {
+    basename "$3" >> "$OUTPUT_DIR/kubectl.log"
+    case "$3" in *service_account-*) echo "forbidden"; return 1 ;; esac
+  }
+  export -f kubectl
+
+  run bash "$SERVICE_PATH/apply_templates"
+
+  [ "$status" -eq 1 ]
+  [ "$(cat "$OUTPUT_DIR/kubectl.log")" = "service_account-1.yaml" ]
+  assert_contains "$output" "❌ Failed to apply service_account-1.yaml: forbidden"
+}
+
 @test "apply_templates: deletes in the reverse order, the ingress first and the secrets last" {
   export ACTION="delete"
   for name in secret-1-2 service-1-2 deployment-1-2 ingress-1-2 scaling-1-2; do
