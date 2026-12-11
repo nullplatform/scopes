@@ -40,7 +40,6 @@ teardown() {
   unset KUBECTL_DELETE_TIMEOUT_SECONDS
   unset K8S_NAMESPACE
   unset DEPLOYMENT_ID KEEP_SERVICE_ACCOUNT
-  unset DEPLOYMENT_ID
   unset -f kubectl
 }
 
@@ -301,12 +300,14 @@ teardown() {
 }
 
 @test "apply_templates: every deployment workflow step that deletes manifests keeps the service account" {
-  for wf in "$SERVICE_PATH"/deployment/workflows/*.yaml; do
-    steps=$(yq -r '.steps[] | select(.file == "$SERVICE_PATH/apply_templates" and .configuration.ACTION == "delete") | (.configuration.KEEP_SERVICE_ACCOUNT // "missing")' "$wf")
+  # Nested steps and the scheduled_task overrides included.
+  for wf in "$SERVICE_PATH"/deployment/workflows/*.yaml "$PROJECT_ROOT"/scheduled_task/deployment/workflows/*.yaml; do
+    steps=$(yq -r '.. | select(tag == "!!map" and .file == "$SERVICE_PATH/apply_templates" and .configuration.ACTION == "delete") | (.configuration.KEEP_SERVICE_ACCOUNT // "missing")' "$wf")
     for keep in $steps; do
       [ "$keep" = "true" ] || { echo "$(basename "$wf"): KEEP_SERVICE_ACCOUNT is $keep"; return 1; }
     done
-  done  # The scope delete removes it, whatever an earlier step left in the environment.
+  done
+  # The scope delete removes it, whatever an earlier step left in the environment.
   [ "$(yq -r '.steps[] | select(.name == "iam") | .steps[] | select(.name == "apply") | .configuration.KEEP_SERVICE_ACCOUNT' "$SERVICE_PATH/scope/workflows/delete.yaml")" = "false" ]
 }
 

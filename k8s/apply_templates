@@ -66,7 +66,7 @@ while IFS= read -r TEMPLATE_FILE; do
    # here; the deployment workflows' delete steps set KEEP_SERVICE_ACCOUNT in
    # case an earlier version left one.
    if [[ "$ACTION" == "delete" ]] && [[ "${KEEP_SERVICE_ACCOUNT:-false}" == "true" ]] && [[ "$FILENAME" == service_account-* ]]; then
-     log debug "📋 Skipping $FILENAME: a deployment does not delete the service account its scopes share"
+     log info "📋 Skipping $FILENAME: a deployment does not delete the service account its scopes share"
      continue
    fi
 
