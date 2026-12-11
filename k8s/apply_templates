@@ -25,7 +25,6 @@ APPLIED_FILES=()
 # appears). A delete goes in the reverse order. Unknown kinds go between.
 rank_of() {
   case "$(basename "$1")" in
-    service_account-*) echo 0 ;;
     secret-files-*) echo 1 ;;
     secret-*)       echo 0 ;;
     service-*)      echo 2 ;;
@@ -58,15 +57,6 @@ while IFS= read -r TEMPLATE_FILE; do
    # Check if file is empty or contains only whitespace
    if [[ ! -s "$TEMPLATE_FILE" ]] || [[ -z "$(tr -d '[:space:]' < "$TEMPLATE_FILE")" ]]; then
      log debug "📋 Skipping empty template: $FILENAME"
-     continue
-   fi
-
-   # IAM.MODE gke: the scopes of an application in an environment share one
-   # service account, and only the scope delete removes it, once no other scope
-   # uses it. A deployment's delete must not, even if a failed deployment left
-   # the manifest here.
-   if [[ "$ACTION" == "delete" ]] && [[ -n "${DEPLOYMENT_ID:-}" ]] && [[ "$FILENAME" == service_account-* ]]; then
-     log debug "📋 Skipping $FILENAME: a deployment does not delete the service account its scopes share"
      continue
    fi
 
@@ -120,12 +110,6 @@ while IFS= read -r TEMPLATE_FILE; do
          log error "      - Raise KUBECTL_DELETE_TIMEOUT_SECONDS if the controller only needs more time"
        fi
        [[ -n "$TRACE_STEP_KEY" ]] && command -v np_scope_step_end >/dev/null 2>&1 && np_scope_step_end 1
-       # Without its service account Kubernetes refuses the deployment's pods.
-       if [[ "$ACTION" == "apply" ]] && [[ -n "${DEPLOYMENT_ID:-}" ]] && [[ "$FILENAME" == service_account-* ]]; then
-         log error "   🔧 How to fix:"
-         log error "      - Check that the agent can create and patch serviceaccounts in namespace ${K8S_NAMESPACE:-<namespace>}"
-         exit 1
-       fi
      fi
      TRACE_STEP_KEY=""
    fi

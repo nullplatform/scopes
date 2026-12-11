@@ -39,7 +39,6 @@ teardown() {
   unset MANIFEST_BACKUP
   unset KUBECTL_DELETE_TIMEOUT_SECONDS
   unset K8S_NAMESPACE
-  unset DEPLOYMENT_ID
   unset -f kubectl
 }
 
@@ -265,69 +264,6 @@ teardown() {
   local applied
   applied="$(tr '\n' ' ' < "$OUTPUT_DIR/kubectl.log")"
   [ "$applied" = "secret-1-2.yaml secret-files-1-2.yaml service-1-2.yaml deployment-1-2.yaml scaling-1-2.yaml pdb-1-2.yaml dns-endpoint-1-2.yaml ingress-1-2.yaml " ]
-}
-
-# IAM.MODE gke: a scope created before the mode was on gets its service account
-# on deployment; the pods must not be created before it exists.
-@test "apply_templates: applies the service account before the deployment" {
-  for name in deployment-1-2 service-1-2 service_account-1; do
-    echo "apiVersion: v1" > "$OUTPUT_DIR/$name.yaml"
-  done
-  kubectl() { basename "$3" >> "$OUTPUT_DIR/kubectl.log"; return 0; }
-  export -f kubectl
-
-  run bash "$SERVICE_PATH/apply_templates"
-
-  [ "$status" -eq 0 ]
-  local applied
-  applied="$(tr '\n' ' ' < "$OUTPUT_DIR/kubectl.log")"
-  [ "$applied" = "service_account-1.yaml service-1-2.yaml deployment-1-2.yaml " ]
-}
-
-@test "apply_templates: a deployment's delete leaves the shared gke service account" {
-  export ACTION="delete" DEPLOYMENT_ID="2"
-  for name in deployment-1-2 service_account-1; do
-    echo "apiVersion: v1" > "$OUTPUT_DIR/$name.yaml"
-  done
-  kubectl() { basename "$3" >> "$OUTPUT_DIR/kubectl.log"; return 0; }
-  export -f kubectl
-
-  run bash "$SERVICE_PATH/apply_templates"
-
-  [ "$status" -eq 0 ]
-  [ "$(tr '\n' ' ' < "$OUTPUT_DIR/kubectl.log")" = "deployment-1-2.yaml " ]
-  assert_contains "$output" "📋 Skipping service_account-1.yaml: a deployment does not delete the service account its scopes share"
-}
-
-@test "apply_templates: a scope's delete still deletes its service account" {
-  export ACTION="delete"
-  unset DEPLOYMENT_ID
-  echo "apiVersion: v1" > "$OUTPUT_DIR/service_account-1.yaml"
-  kubectl() { basename "$3" >> "$OUTPUT_DIR/kubectl.log"; return 0; }
-  export -f kubectl
-
-  run bash "$SERVICE_PATH/apply_templates"
-
-  [ "$status" -eq 0 ]
-  [ "$(cat "$OUTPUT_DIR/kubectl.log")" = "service_account-1.yaml" ]
-}
-
-@test "apply_templates: a deployment fails when its service account cannot be applied" {
-  export DEPLOYMENT_ID="2"
-  for name in deployment-1-2 service_account-1; do
-    echo "apiVersion: v1" > "$OUTPUT_DIR/$name.yaml"
-  done
-  kubectl() {
-    basename "$3" >> "$OUTPUT_DIR/kubectl.log"
-    case "$3" in *service_account-*) echo "forbidden"; return 1 ;; esac
-  }
-  export -f kubectl
-
-  run bash "$SERVICE_PATH/apply_templates"
-
-  [ "$status" -eq 1 ]
-  [ "$(cat "$OUTPUT_DIR/kubectl.log")" = "service_account-1.yaml" ]
-  assert_contains "$output" "❌ Failed to apply service_account-1.yaml: forbidden"
 }
 
 @test "apply_templates: deletes in the reverse order, the ingress first and the secrets last" {
