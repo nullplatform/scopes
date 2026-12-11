@@ -751,6 +751,7 @@ teardown() {
   # The workflow runs the script with errexit. The first poll sees one
   # Unhealthy event (the pod is still starting) and the second one sees the
   # deployment ready: the wait must keep polling and succeed.
+  # TIMEOUT=30 allows 3 polls (one every 10s, sleep is mocked); 10 would allow only one.
   local polls_file="$BATS_TEST_TMPDIR/polls"
   echo 0 > "$polls_file"
 
@@ -788,7 +789,7 @@ teardown() {
 
     export SERVICE_PATH='$SERVICE_PATH' K8S_NAMESPACE='$K8S_NAMESPACE'
     export SCOPE_ID='$SCOPE_ID' DEPLOYMENT_ID='$DEPLOYMENT_ID'
-    export TIMEOUT=10 NP_API_KEY='$NP_API_KEY' SKIP_DEPLOYMENT_STATUS_CHECK='false'
+    export TIMEOUT=30 NP_API_KEY='$NP_API_KEY' SKIP_DEPLOYMENT_STATUS_CHECK='false'
     bash -e '$BATS_TEST_DIRNAME/../wait_deployment_active'
   "
 
