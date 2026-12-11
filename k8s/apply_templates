@@ -60,6 +60,15 @@ while IFS= read -r TEMPLATE_FILE; do
      continue
    fi
 
+   # IAM.MODE gke: the scopes of an application in an environment share one
+   # service account, and only the scope delete removes it, once no other scope
+   # uses it. The deployment applies it in its own step and leaves no manifest
+   # here; this guard covers a manifest left by an earlier version.
+   if [[ "$ACTION" == "delete" ]] && [[ -n "${DEPLOYMENT_ID:-}" ]] && [[ "$FILENAME" == service_account-* ]]; then
+     log debug "📋 Skipping $FILENAME: a deployment does not delete the service account its scopes share"
+     continue
+   fi
+
    log debug "📝 kubectl $ACTION $FILENAME"
 
    if [[ "$DRY_RUN" == "false" ]]; then
