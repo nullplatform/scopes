@@ -334,6 +334,26 @@ render_real_template() {
   assert_equal "$(cat "$OUTPUT_DIR/service_account-other-scope-456.yaml")" "$(cat "$first")"
 }
 
+@test "build_service_account: gke keeps its application_id and environment labels over k8s_modifiers labels with those keys" {
+  export IAM='{"ENABLED":"true","MODE":"gke"}'
+  kubectl() { return 0; }
+  export -f kubectl
+  render_real_template
+  CONTEXT=$(echo "$CONTEXT" | jq '.scope.dimensions = {"environment": "production"}
+    | .k8s_modifiers = {"global": {"labels": {"environment": "prd", "application_id": "7", "team": "payments"}},
+                        "service_account": {"labels": {"environment": "other"}}}')
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "0"
+  rendered="$OUTPUT_DIR/service_account-$SCOPE_ID.yaml"
+  assert_equal "$(grep -c '^    environment:' "$rendered")" "1"
+  assert_equal "$(grep -c '^    application_id:' "$rendered")" "1"
+  assert_equal "$(yq -r '.metadata.labels.environment' "$rendered")" "production"
+  assert_equal "$(yq -r '.metadata.labels.application_id' "$rendered")" "42"
+  assert_equal "$(yq -r '.metadata.labels.team' "$rendered")" "payments"
+}
+
 @test "build_service_account: gke reuses an existing service account of the same application and environment" {
   export IAM='{"ENABLED":"true","MODE":"gke"}'
   kubectl() {

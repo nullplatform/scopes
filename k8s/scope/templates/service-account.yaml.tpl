@@ -21,9 +21,11 @@ metadata:
     scope: {{ .scope.slug }}
     scope_id: "{{ .scope.id }}"
 {{- end }}
+{{- /* gke tells its service account apart by application_id and environment: modifiers do not override them. */}}
 {{- $global := index .k8s_modifiers "global" }}
 {{- if $global }}
   {{- $labels := index $global "labels" }}
+  {{- if and $labels (eq .iam_mode "gke") }}{{ $labels = coll.Omit "application_id" "environment" $labels }}{{ end }}
   {{- if $labels }}
 {{ data.ToYAML $labels | indent 4 }}
   {{- end }}
@@ -31,6 +33,7 @@ metadata:
 {{- $service_account := index .k8s_modifiers "service_account" }}
 {{- if $service_account }}
   {{- $labels := index $service_account "labels" }}
+  {{- if and $labels (eq .iam_mode "gke") }}{{ $labels = coll.Omit "application_id" "environment" $labels }}{{ end }}
   {{- if $labels }}
 {{ data.ToYAML $labels | indent 4 }}
   {{- end }}
