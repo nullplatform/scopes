@@ -89,3 +89,14 @@ teardown() {
   run bash -c 'source "$SCRIPT"'
   assert_equal "$status" "1"
 }
+
+@test "ensure_service_account: leaves the shell options and ACTION of the next steps as they were" {
+  for iam in '{"ENABLED":false}' '{"ENABLED":true,"PREFIX":"p","ROLE":{"POLICIES":[]}}' '{"ENABLED":true,"MODE":"gke"}'; do
+    export IAM="$iam"
+    run bash -c 'export ACTION=apply; before="$-:$SHELLOPTS"; source "$SCRIPT"; echo "options:$([ "$-:$SHELLOPTS" = "$before" ] && echo same || echo "changed to $-:$SHELLOPTS")"; echo "action:$ACTION"; false; echo "a failing command did not stop the next step"'
+    assert_equal "$status" "0"
+    assert_contains "$output" "options:same"
+    assert_contains "$output" "action:apply"
+    assert_contains "$output" "a failing command did not stop the next step"
+  done
+}
