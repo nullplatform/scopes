@@ -9,7 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - k8s scopes can run under a Kubernetes service account for GKE Workload Identity with `IAM.MODE: gke`: no AWS calls, no IAM role and no EKS annotation. The service account is shared by the scopes of an application in an environment and named `np-<application id>-<environment>`, where the environment is the lowercased value of the scope dimension in `IAM.DIMENSION` (default `environment`, which must match the service's `identity_dimension`). A value that is not a DNS-1123 label, or a name over 63 characters, fails. A service can grant GCP roles to the service account's Workload Identity principal when it is linked, before the scope exists. Deleting the last scope of the application with that dimension value deletes the service account; if the scopes cannot be listed it is kept with a warning
 - Fix: k8s deployments no longer fail and roll back when the new pod reports an `Unhealthy` event while it starts (for example a startup probe that fails before the app listens). The wait stopped on the first such event instead of polling until the pod was ready
 
-## [1.22.1] - 2026-11-27
+## [1.22.6] - 2026-12-10
+- Fix: k8s and scheduled task scope logs pass their arguments to kube-logger as given, without a second round of shell parsing. A filter containing `$` or `"` used to reach it altered
+- Fix: restart, pause/resume autoscaling, set instances, kill instance and diagnose of a k8s scope fall back to the namespace the deployment is configured with, the scope-configurations provider and `NAMESPACE_OVERRIDE` included, when the scope's objects cannot be found or listed. They used to fall back to the container-orchestration provider or `K8S_NAMESPACE` only. Diagnose also looks the scope up by its id when the context does not carry it
+- Fix: a k8s scope placed in a namespace one configuration source names keeps being found there when another source names a different namespace, for deployments and day-2 actions alike. Only the namespace of the source that takes precedence used to count, so a scope in a namespace without the `nullplatform=true` label failed with `NamespaceNotManaged`
+- k8s and scheduled task scopes can refuse log and metric reads for a scope this cluster does not run (`TELEMETRY_REQUIRE_SCOPE_IN_CLUSTER=true`, off by default), so organizations with several clusters get the answer of the cluster that runs it
+
+## [1.22.5] - 2026-12-09
+- Fix: run-once scheduled task scopes with the `qualified` or `custom` naming strategy start their Job and report its result. The Job referenced its Secrets by the `ids` names, so its pod never started (`CreateContainerConfigError`), and the deploy waited for a Job of that name until it timed out
+
+## [1.22.4] - 2026-12-09
+- Security patch: the containers and scheduled-task images run kubectl 1.37.4 and sqlite-libs 3.54.1, which clears their remaining known vulnerabilities
+
+## [1.22.3] - 2026-12-04
+- Security patch: the containers image no longer bundles OpenTofu and helm, which the scopes do not run, removing the vulnerabilities they carried
+
+## [1.22.2] - 2026-12-04
+- Security patch: the scope images run on worker-bridge 2.0.9 (np 2.13.1) with OpenTofu 1.13.11, kubectl 1.37.3, helm 3.22.1 and a rebuilt kube-logger, which clears known vulnerabilities in the images
+
+## [1.22.1] - 2026-12-03
+- k8s scopes with Route53 DNS keep the ALB of their existing ingress when they have no Route53 record
+- k8s scopes can stop reusing the ALB of their Route53 record with `ALB_ROUTE53_LOOKUP_ENABLED: false`
 - k8s scopes can create their IAM role under another IAM path with `IAM.PATH` (default `/nullplatform/custom-scopes/`)
 
 ## [1.22.0] - 2026-11-27

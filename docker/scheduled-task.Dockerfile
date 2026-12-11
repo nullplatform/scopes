@@ -2,15 +2,15 @@
 #
 # scheduled-task scope image — the scheduled_task scope. Leaner than containers:
 # its steps only reach for kubectl + gomplate (bash/jq/np ship in the base).
-FROM public.ecr.aws/nullplatform/scopes/worker-bridge:2.0.7
+FROM public.ecr.aws/nullplatform/scopes/worker-bridge:2.0.9
 
 # aws-cli: the k8s scope scripts this overlay runs on top of call `aws` (sts
 # assume-role first of all, then IAM and ECR); without it every action fails at
 # the assume_role step on AWS installs.
-RUN apk add --no-cache aws-cli gomplate
+RUN apk add --no-cache aws-cli gomplate "sqlite-libs>=3.54.1-r0"
 
 ARG TARGETARCH
-ARG KUBECTL_VERSION=1.30.4
+ARG KUBECTL_VERSION=1.37.4
 RUN curl -fsSL -o /usr/local/bin/kubectl "https://dl.k8s.io/release/v${KUBECTL_VERSION}/bin/linux/${TARGETARCH}/kubectl" \
  && chmod +x /usr/local/bin/kubectl \
  && kubectl version --client

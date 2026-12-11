@@ -87,6 +87,7 @@ Configuration specific to AWS Route53 DNS provider. Visible only when `dns_type`
 | **ALB_NAME** (public) | Public Application Load Balancer name | `networking.balancer_public_name` |
 | **ALB_NAME** (private) | Private Application Load Balancer name | `networking.balancer_private_name` |
 | **ALB_RECONCILIATION_ENABLED** | Whether ALB reconciliation is enabled | `networking.alb_reconciliation_enabled` |
+| **ALB_ROUTE53_LOOKUP_ENABLED** | Whether the scope reuses the ALB its Route53 record points to (default `true`); when off, it reuses the ALB of its existing ingress | `networking.alb_route53_lookup_enabled` |
 
 #### Azure DNS
 
@@ -297,6 +298,7 @@ Advanced configuration options.
 | Variable | Description | Scope Configuration Property |
 |----------|-------------|------------------------------|
 | **K8S_MODIFIERS** | JSON string with dynamic modifications to Kubernetes objects | `object_modifiers` |
+| **TELEMETRY_REQUIRE_SCOPE_IN_CLUSTER** | `true` makes log and metric reads fail for a scope with no deployments, services, cronjobs or jobs in this cluster, so in an organization with several clusters an empty answer from the wrong one does not hide the real one. Set it on every agent. Needs the agent to list those kinds in all namespaces; if it cannot, the read goes on with a warning. Default `false` | _environment variable_ |
 
 ## Create Form Variables
 
