@@ -372,6 +372,25 @@ render_real_template() {
   assert_equal "$(yq -r '.metadata.name' "$OUTPUT_DIR/service_account-$SCOPE_ID.yaml")" "np-42-production"
 }
 
+@test "build_service_account: gke reads the existing service account apart from kubectl warnings" {
+  export IAM='{"ENABLED":"true","MODE":"gke"}'
+  kubectl() {
+    case "$*" in
+      "get serviceaccount np-42-production -n test-ns"*)
+        echo "Warning: client version is older than the server" >&2
+        echo '{"metadata":{"labels":{"application_id":"42","environment":"production"}}}' ;;
+    esac
+  }
+  export -f kubectl
+  render_real_template
+  CONTEXT=$(echo "$CONTEXT" | jq '.scope.dimensions = {"environment": "production"}')
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "📋 Service account 'np-42-production' belongs to application 42 in environment 'production'"
+}
+
 @test "build_service_account: gke refuses an existing service account labelled for another application or environment" {
   export IAM='{"ENABLED":"true","MODE":"gke"}'
   render_real_template
