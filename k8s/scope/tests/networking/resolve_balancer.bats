@@ -205,6 +205,23 @@ mock_alb_rules() {
   export -f aws
 }
 
+# Mocks kubectl so the autocreate dummy ingress of the given ALB exists.
+# Args: alb_name [age_seconds] (default 0, a fresh ingress).
+mock_dummy_ingress() {
+  export MOCK_DUMMY_ALB="$1"
+  export MOCK_DUMMY_CREATED=$(jq -nr --argjson age "${2:-0}" 'now - $age | todate')
+  kubectl() {
+    echo "$*" >> "$MOCK_KUBECTL_LOG"
+    case "$*" in
+      *"nullplatform-autocreate=true,alb_name=$MOCK_DUMMY_ALB"*)
+        echo "{\"items\":[{\"metadata\":{\"name\":\"dummy\",\"creationTimestamp\":\"$MOCK_DUMMY_CREATED\"}}]}"
+        ;;
+      *) echo '{"items":[]}' ;;
+    esac
+  }
+  export -f kubectl
+}
+
 # Sets MOCK_INGRESSES to a list with one ingress per "alb_name:scheme" argument.
 mock_ingresses() {
   MOCK_INGRESSES=$(printf '%s\n' "$@" | jq -R 'split(":") | {metadata: {annotations: {
@@ -668,6 +685,7 @@ mock_ingresses() {
     esac
   }
   export -f aws
+  mock_dummy_ingress "in-flight-alb"
 
   run bash -c 'export LOG_LEVEL=debug; source "$SCRIPT"; echo "ALB_NAME=$ALB_NAME"'
 
@@ -681,12 +699,230 @@ mock_ingresses() {
   assert_contains "$output" "ALB_NAME=in-flight-alb"
 }
 
+# Mocks aws with a full base ALB (60 rules) and a missing ALB (LoadBalancerNotFound).
+mock_base_full_and_missing_alb() {
+  aws() {
+    case "$*" in
+      *list-resource-record-sets*) echo "None"; return 0 ;;
+      *describe-load-balancers*--names*missing-alb*)
+        echo "An error occurred (LoadBalancerNotFound) when calling the DescribeLoadBalancers operation" >&2
+        return 254
+        ;;
+      *describe-load-balancers*--names* | *describe-listeners* | *describe-rules*)
+        _mock_aws_elbv2_rule_count "$@"
+        ;;
+      *) return 1 ;;
+    esac
+  }
+  export -f aws
+  echo "co-balancer-public 60" > "$MOCK_RULES_FILE"
+}
+
+@test "resolve_balancer: skips an ALB missing in AWS with no dummy ingress and autocreates" {
+  export INGRESS_VISIBILITY="internet-facing"
+  export ALB_AUTOCREATE_ENABLED="true"
+  export ALB_AUTOCREATE_ALLOWED="true"
+  export ALB_MAX_CAPACITY="50"
+  export CONTEXT=$(echo "$CONTEXT" | jq '
+    .providers["scope-configurations"].networking.additional_public_balancers = ["missing-alb"]
+  ')
+  mock_base_full_and_missing_alb
+
+  cat > "$BATS_TEST_TMPDIR/autocreate_alb_stub" <<'STUB'
+export ALB_NAME="auto-public-stubbed"
+export ALB_AUTOCREATED="true"
+STUB
+  PATCHED_SCRIPT="$BATS_TEST_TMPDIR/resolve_balancer_patched"
+  sed "s|\\\$_RESOLVE_BALANCER_DIR/autocreate_alb|$BATS_TEST_TMPDIR/autocreate_alb_stub|" "$SCRIPT" > "$PATCHED_SCRIPT"
+
+  run bash -c "export LOG_LEVEL=debug; source '$PATCHED_SCRIPT'; echo \"ALB_NAME=\$ALB_NAME ALB_AUTOCREATED=\$ALB_AUTOCREATED\""
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "⚠️  ALB 'missing-alb' is registered in the provider but does not exist in AWS and is not being provisioned, skipping"
+  assert_contains "$output" "🔧 Best candidate ALB 'co-balancer-public' is at or above capacity (60/50); triggering autocreate"
+  assert_contains "$output" "ALB_NAME=auto-public-stubbed ALB_AUTOCREATED=true"
+  assert_contains "$(cat "$MOCK_KUBECTL_LOG")" "get ingress -A -l nullplatform-autocreate=true,alb_name=missing-alb -o json"
+}
+
+@test "resolve_balancer: treats a missing ALB as in-flight when the dummy ingress check fails" {
+  export INGRESS_VISIBILITY="internet-facing"
+  export CONTEXT=$(echo "$CONTEXT" | jq '
+    .providers["scope-configurations"].networking.additional_public_balancers = ["missing-alb"]
+  ')
+  mock_base_full_and_missing_alb
+  kubectl() { echo "Error from server (Forbidden)" >&2; return 1; }
+  export -f kubectl
+
+  run bash -c 'export LOG_LEVEL=debug; source "$SCRIPT"; echo "ALB_NAME=$ALB_NAME"'
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "⚠️  Could not list ingresses to check whether ALB 'missing-alb' is being provisioned; assuming it is"
+  assert_contains "$output" "ALB_NAME=missing-alb"
+}
+
+# Runs resolve_balancer with autocreate_alb replaced by a stub that exports a new ALB name.
+run_with_autocreate_stub() {
+  cat > "$BATS_TEST_TMPDIR/autocreate_alb_stub" <<'STUB'
+export ALB_NAME="auto-public-stubbed"
+export ALB_AUTOCREATED="true"
+STUB
+  PATCHED_SCRIPT="$BATS_TEST_TMPDIR/resolve_balancer_patched"
+  sed "s|\\\$_RESOLVE_BALANCER_DIR/autocreate_alb|$BATS_TEST_TMPDIR/autocreate_alb_stub|" "$SCRIPT" > "$PATCHED_SCRIPT"
+  run bash -c "export LOG_LEVEL=debug; source '$PATCHED_SCRIPT'; echo \"ALB_NAME=\$ALB_NAME ALB_AUTOCREATED=\$ALB_AUTOCREATED\""
+}
+
+@test "resolve_balancer: logs a single warning for an ALB missing in AWS" {
+  export INGRESS_VISIBILITY="internet-facing"
+  export CONTEXT=$(echo "$CONTEXT" | jq '
+    .providers["scope-configurations"].networking.additional_public_balancers = ["missing-alb"]
+  ')
+  mock_base_full_and_missing_alb
+
+  run bash -c 'export LOG_LEVEL=debug; source "$SCRIPT"; echo "ALB_NAME=$ALB_NAME"'
+
+  assert_equal "$status" "0"
+  [[ "$output" != *"Could not query rules for ALB 'missing-alb'"* ]]
+}
+
+@test "resolve_balancer: uses the base ALB under capacity over an ALB missing in AWS, without autocreate" {
+  export INGRESS_VISIBILITY="internet-facing"
+  export ALB_AUTOCREATE_ENABLED="true"
+  export ALB_AUTOCREATE_ALLOWED="true"
+  export ALB_MAX_CAPACITY="75"
+  export CONTEXT=$(echo "$CONTEXT" | jq '
+    .providers["scope-configurations"].networking.additional_public_balancers = ["missing-alb"]
+  ')
+  mock_base_full_and_missing_alb
+
+  run_with_autocreate_stub
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "ALB_NAME=co-balancer-public ALB_AUTOCREATED="
+  [[ "$output" != *"triggering autocreate"* ]]
+}
+
+@test "resolve_balancer: skips an ALB missing in AWS whose dummy ingress is older than the autocreate timeout" {
+  export INGRESS_VISIBILITY="internet-facing"
+  export ALB_AUTOCREATE_ENABLED="true"
+  export ALB_AUTOCREATE_ALLOWED="true"
+  export ALB_MAX_CAPACITY="50"
+  export CONTEXT=$(echo "$CONTEXT" | jq '
+    .providers["scope-configurations"].networking.additional_public_balancers = ["missing-alb"]
+  ')
+  mock_base_full_and_missing_alb
+  mock_dummy_ingress "missing-alb" 361
+
+  run_with_autocreate_stub
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "⚠️  ALB 'missing-alb' is registered in the provider but does not exist in AWS and is not being provisioned, skipping"
+  assert_contains "$output" "ALB_NAME=auto-public-stubbed ALB_AUTOCREATED=true"
+}
+
+@test "resolve_balancer: the dummy ingress age limit follows ALB_AUTOCREATE_TIMEOUT_SECONDS" {
+  export INGRESS_VISIBILITY="internet-facing"
+  export ALB_AUTOCREATE_TIMEOUT_SECONDS="600"
+  export CONTEXT=$(echo "$CONTEXT" | jq '
+    .providers["scope-configurations"].networking.additional_public_balancers = ["missing-alb"]
+  ')
+  mock_base_full_and_missing_alb
+  mock_dummy_ingress "missing-alb" 361
+
+  run bash -c 'export LOG_LEVEL=debug; source "$SCRIPT"; echo "ALB_NAME=$ALB_NAME"'
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "ALB_NAME=missing-alb"
+}
+
+@test "resolve_balancer: treats a missing ALB as in-flight when kubectl returns output that is not JSON" {
+  export INGRESS_VISIBILITY="internet-facing"
+  export CONTEXT=$(echo "$CONTEXT" | jq '
+    .providers["scope-configurations"].networking.additional_public_balancers = ["missing-alb"]
+  ')
+  mock_base_full_and_missing_alb
+  kubectl() { echo "not json"; }
+  export -f kubectl
+
+  run bash -c 'export LOG_LEVEL=debug; source "$SCRIPT"; echo "ALB_NAME=$ALB_NAME"'
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "⚠️  Could not read ingresses to check whether ALB 'missing-alb' is being provisioned; assuming it is"
+  assert_contains "$output" "ALB_NAME=missing-alb"
+}
+
+@test "resolve_balancer: skips an internal ALB missing in AWS and autocreates" {
+  export INGRESS_VISIBILITY="internal"
+  export ALB_AUTOCREATE_ENABLED="true"
+  export ALB_AUTOCREATE_ALLOWED="true"
+  export ALB_MAX_CAPACITY="50"
+  export CONTEXT=$(echo "$CONTEXT" | jq '
+    .providers["scope-configurations"].networking.additional_private_balancers = ["missing-alb"]
+  ')
+  mock_base_full_and_missing_alb
+  echo "co-balancer-private 60" > "$MOCK_RULES_FILE"
+
+  run_with_autocreate_stub
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "🔧 Best candidate ALB 'co-balancer-private' is at or above capacity (60/50); triggering autocreate"
+  assert_contains "$output" "ALB_AUTOCREATED=true"
+}
+
+@test "resolve_balancer: does not check for a dummy ingress when the ALB exists or the AWS error is not LoadBalancerNotFound" {
+  export INGRESS_VISIBILITY="internet-facing"
+  export CONTEXT=$(echo "$CONTEXT" | jq '
+    .providers["scope-configurations"].networking.additional_public_balancers = ["throttled-alb"]
+  ')
+  aws() {
+    case "$*" in
+      *list-resource-record-sets*) echo "None" ;;
+      *describe-load-balancers*--names*throttled-alb*)
+        echo "An error occurred (Throttling) when calling the DescribeLoadBalancers operation" >&2
+        return 254
+        ;;
+      *describe-load-balancers*--names* | *describe-listeners* | *describe-rules*)
+        _mock_aws_elbv2_rule_count "$@"
+        ;;
+      *) return 1 ;;
+    esac
+  }
+  export -f aws
+  echo "co-balancer-public 10" > "$MOCK_RULES_FILE"
+
+  run bash -c 'export LOG_LEVEL=debug; source "$SCRIPT"; echo "ALB_NAME=$ALB_NAME"'
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "⚠️  Could not query rules for ALB 'throttled-alb', skipping"
+  [[ "$(cat "$MOCK_KUBECTL_LOG")" != *"nullplatform-autocreate"* ]]
+}
+
+@test "resolve_balancer: does not autocreate outside scope creation even if candidates are full" {
+  export INGRESS_VISIBILITY="internet-facing"
+  export ALB_AUTOCREATE_ENABLED="true"
+  unset ALB_AUTOCREATE_ALLOWED
+  export ALB_MAX_CAPACITY="50"
+  mock_alb_rules "co-balancer-public 60"
+
+  run_with_autocreate_stub
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "📋 Best candidate ALB 'co-balancer-public' is over capacity (60/50); autocreate only runs on scope creation"
+  assert_contains "$output" "ALB_NAME=co-balancer-public ALB_AUTOCREATED="
+}
+
+@test "resolve_balancer: only the scope create workflow allows ALB autocreate" {
+  run grep -rl "ALB_AUTOCREATE_ALLOWED" "$PROJECT_ROOT/k8s" --include=*.yaml
+
+  assert_equal "$output" "$PROJECT_ROOT/k8s/scope/workflows/create.yaml"
+}
+
 # =============================================================================
 # Autocreate trigger
 # =============================================================================
 @test "resolve_balancer: sources autocreate_alb and logs full trigger sequence when all candidates over threshold" {
   export INGRESS_VISIBILITY="internet-facing"
   export ALB_AUTOCREATE_ENABLED="true"
+  export ALB_AUTOCREATE_ALLOWED="true"
   export ALB_MAX_CAPACITY="50"
   export CONTEXT=$(echo "$CONTEXT" | jq '
     .providers["scope-configurations"].networking.additional_public_balancers = ["alb-extra-1"]
@@ -733,6 +969,7 @@ STUB
 @test "resolve_balancer: does not autocreate when at least one candidate below threshold" {
   export INGRESS_VISIBILITY="internet-facing"
   export ALB_AUTOCREATE_ENABLED="true"
+  export ALB_AUTOCREATE_ALLOWED="true"
   export ALB_MAX_CAPACITY="50"
   export CONTEXT=$(echo "$CONTEXT" | jq '
     .providers["scope-configurations"].networking.additional_public_balancers = ["alb-extra-1"]
@@ -750,6 +987,7 @@ STUB
 @test "resolve_balancer: triggers autocreate on single-ALB setup (no additional balancers) when over capacity" {
   export INGRESS_VISIBILITY="internet-facing"
   export ALB_AUTOCREATE_ENABLED="true"
+  export ALB_AUTOCREATE_ALLOWED="true"
   export ALB_MAX_CAPACITY="10"
   # No additional_public_balancers — pool is just the base ALB
   mock_alb_rules "co-balancer-public 16"
@@ -788,6 +1026,7 @@ STUB
 @test "resolve_balancer: emits full warn when ALB_MAX_CAPACITY is non-numeric and skips autocreate" {
   export INGRESS_VISIBILITY="internet-facing"
   export ALB_AUTOCREATE_ENABLED="true"
+  export ALB_AUTOCREATE_ALLOWED="true"
   export ALB_MAX_CAPACITY="not-a-number"
   export CONTEXT=$(echo "$CONTEXT" | jq '
     .providers["scope-configurations"].networking.additional_public_balancers = ["alb-extra-1"]
