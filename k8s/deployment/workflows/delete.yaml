@@ -94,6 +94,7 @@ steps:
     file: "$SERVICE_PATH/apply_templates"
     configuration:
       ACTION: delete
+      KEEP_SERVICE_ACCOUNT: "true"
       DRY_RUN: false
     post:
       name: delete_cluster_objects
