@@ -546,7 +546,7 @@ recording_aws() {
   assert_equal "$status" "1"
   assert_contains "$output" "❌ Invalid IAM mode ''"
   assert_contains "$output" "🔧 How to fix:"
-  assert_contains "$output" "• Set IAM.MODE to irsa, pod_identity or gke, or remove it to use irsa"
+  assert_contains "$output" "• Set IAM.MODE to irsa, pod_identity, gke or azure, or remove it to use irsa"
   assert_empty "$(cat "$AWS_LOG" 2>/dev/null)"
 }
 

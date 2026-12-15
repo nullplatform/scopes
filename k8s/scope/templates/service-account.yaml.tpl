@@ -6,6 +6,9 @@ metadata:
 {{- if eq .iam_mode "irsa" }}
   annotations:
     eks.amazonaws.com/role-arn: {{ .role_arn }}
+{{- else if and (eq .iam_mode "azure") .azure_client_id }}
+  annotations:
+    azure.workload.identity/client-id: "{{ .azure_client_id }}"
 {{- end }}
   labels:
     nullplatform: "true"
@@ -15,7 +18,7 @@ metadata:
     application_id: "{{ .application.id }}"
     namespace: {{ .namespace.slug }}
     namespace_id: "{{ .namespace.id }}"
-{{- if eq .iam_mode "gke" }}
+{{- if or (eq .iam_mode "gke") (eq .iam_mode "azure") }}
     environment: "{{ .gke_environment }}"
 {{- else }}
     scope: {{ .scope.slug }}
