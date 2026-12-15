@@ -64,6 +64,9 @@ spec:
         {{- if $istio }}
         traffic_proxy: "istio"
         {{- end }}
+        {{- if and (has . "iam_mode") (eq .iam_mode "azure") }}
+        azure.workload.identity/use: "true"
+        {{- end }}
     {{- $global := index .k8s_modifiers "global" }}
     {{- if $global }}
       {{- $labels := index $global "labels" }}

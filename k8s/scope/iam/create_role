@@ -2,7 +2,8 @@
 
 set -euo pipefail
 
-source "$(dirname "${BASH_SOURCE[0]}")/../../utils/resolve_iam_role_name"
+IAM_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$IAM_SCRIPT_DIR/../../utils/resolve_iam_role_name"
 
 IAM=${IAM-"{}"}
 
@@ -14,17 +15,42 @@ if [[ "$IAM_ENABLED" == "false" || "$IAM_ENABLED" == "null" ]]; then
 fi
 
 IAM_MODE=$(echo "$IAM" | jq -r 'if has("MODE") then .MODE else "irsa" end')
-if [[ "$IAM_MODE" != "irsa" && "$IAM_MODE" != "pod_identity" && "$IAM_MODE" != "gke" ]]; then
+if [[ "$IAM_MODE" != "irsa" && "$IAM_MODE" != "pod_identity" && "$IAM_MODE" != "gke" && "$IAM_MODE" != "azure" ]]; then
   log error "   ❌ Invalid IAM mode '$IAM_MODE'"
   log error ""
   log error "🔧 How to fix:"
-  log error "   • Set IAM.MODE to irsa, pod_identity or gke, or remove it to use irsa"
+  log error "   • Set IAM.MODE to irsa, pod_identity, gke or azure, or remove it to use irsa"
   log error ""
   exit 1
 fi
 
 if [[ "$IAM_MODE" == "gke" ]]; then
   log debug "📋 IAM mode is gke, skipping role creation: grant roles to the service account through Workload Identity"
+  return
+fi
+
+# azure: the managed identity of the application in the environment, shared
+# like its service account, and this cluster's federated credential for it.
+# Services grant Azure roles to the managed identity.
+if [[ "$IAM_MODE" == "azure" ]]; then
+  source "$IAM_SCRIPT_DIR/azure_managed_identity"
+
+  NAMESPACE=$(echo "$CONTEXT" | jq -r .k8s_namespace)
+  resolve_iam_role_name "" "$SCOPE_ID" "$NAMESPACE" "$IAM_MODE" "$(echo "$IAM" | jq -r '.DIMENSION // "environment"')" || exit 1
+  azure_mi_settings || exit 1
+
+  AZURE_MI_TAGS=$(echo "$CONTEXT" | jq -c --arg environment "$IAM_GKE_ENVIRONMENT" --arg service_account "$IAM_ROLE_NAME" '{
+    nullplatform: "true",
+    application_id: (.application.id | tostring),
+    application: (.application.slug // ""),
+    environment: $environment,
+    account_id: (.account.id | tostring),
+    namespace_id: (.namespace.id | tostring),
+    service_account: $service_account
+  }')
+
+  azure_mi_ensure "$IAM_ROLE_NAME" "$(echo "$CONTEXT" | jq -r .application.id)" "$IAM_GKE_ENVIRONMENT" "$AZURE_MI_TAGS" || exit 1
+  azure_mi_ensure_credential "$IAM_ROLE_NAME" "$NAMESPACE" || exit 1
   return
 fi
 
