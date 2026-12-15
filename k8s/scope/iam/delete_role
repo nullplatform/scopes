@@ -17,6 +17,49 @@ if [[ "$(echo "$IAM" | jq -r '.MODE // "irsa"')" == "gke" ]]; then
   return
 fi
 
+if [[ "$(echo "$IAM" | jq -r '.MODE // "irsa"')" == "aks" ]]; then
+  # The application's managed identity outlives the scope while anything uses
+  # it: a recreated one has another principal id, and the roles granted to the
+  # old one are lost. Nothing here fails the delete: the scope is already gone.
+  if [[ "${IAM_AKS_RELEASE_IDENTITY:-false}" != "true" ]]; then
+    log debug "📋 IAM mode is aks and the service account stays, keeping the managed identity and its federated credential"
+    return
+  fi
+
+  source "$(dirname "${BASH_SOURCE[0]}")/../../utils/azure_app_identity"
+
+  if ! azure_app_identity_configuration "$IAM"; then
+    log warn "⚠️  Keeping managed identity '$SERVICE_ACCOUNT_NAME' as it is: $AZURE_APP_IDENTITY_ERROR"
+    return 0
+  fi
+  if azure_app_identity_unfederate "$SERVICE_ACCOUNT_NAME" "$SERVICE_ACCOUNT_NAMESPACE" "$SERVICE_ACCOUNT_NAME"; then
+    log info "   ✅ Managed identity '$SERVICE_ACCOUNT_NAME' no longer trusts service account '$SERVICE_ACCOUNT_NAMESPACE/$SERVICE_ACCOUNT_NAME'"
+  else
+    log warn "⚠️  $AZURE_APP_IDENTITY_ERROR"
+    log warn "🔧 How to fix:"
+    log warn "   • Remove it by hand: az identity federated-credential delete --identity-name $SERVICE_ACCOUNT_NAME --resource-group $AZURE_APP_IDENTITY_RESOURCE_GROUP --name $(azure_app_identity_credential_name "$SERVICE_ACCOUNT_NAMESPACE" "$SERVICE_ACCOUNT_NAME")"
+    return 0
+  fi
+
+  if ! LINKS_LEFT=$(azure_app_identity_links_left "$(echo "$CONTEXT" | jq -r '.application.nrn // ""')" "$IAM_DIMENSION" "$IAM_GKE_ENVIRONMENT"); then
+    log warn "⚠️  Keeping managed identity '$SERVICE_ACCOUNT_NAME': could not tell whether service links of application $APPLICATION_ID still use it"
+    return 0
+  fi
+  if [[ "$LINKS_LEFT" != "0" ]]; then
+    log debug "📋 Keeping managed identity '$SERVICE_ACCOUNT_NAME': $LINKS_LEFT service link(s) of application $APPLICATION_ID may hold a role on it"
+    return 0
+  fi
+
+  if ! azure_app_identity_delete "$SERVICE_ACCOUNT_NAME" "$APPLICATION_ID" "$IAM_GKE_ENVIRONMENT"; then
+    log warn "⚠️  Keeping managed identity '$SERVICE_ACCOUNT_NAME': $AZURE_APP_IDENTITY_ERROR"
+    return 0
+  fi
+  if [[ "$AZURE_APP_IDENTITY_DELETED" == "true" ]]; then
+    log info "   ✅ Managed identity '$SERVICE_ACCOUNT_NAME' deleted: no scope or service link of application $APPLICATION_ID in '$IAM_GKE_ENVIRONMENT' uses it"
+  fi
+  return 0
+fi
+
 log debug "🔍 Looking for IAM role: $SERVICE_ACCOUNT_NAME"
 ROLE_ARN=$(aws iam get-role --role-name "$SERVICE_ACCOUNT_NAME" --query 'Role.Arn' --output text 2>&1) || {
   if [[ "$ROLE_ARN" == *"NoSuchEntity"* ]] && [[ "$ROLE_ARN" == *"cannot be found"* ]]; then

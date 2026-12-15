@@ -473,3 +473,104 @@ recording_aws() {
   assert_contains "$output" "📋 IAM mode is gke, skipping role deletion"
   assert_empty "$(cat "$AWS_LOG")"
 }
+
+# =============================================================================
+# IAM.MODE aks: the application's managed identity outlives the scope while a
+# scope or a service link uses it
+# =============================================================================
+aks_delete_role_setup() {
+  export IAM='{"ENABLED":"true","MODE":"aks","AKS":{"RESOURCE_GROUP":"apps-rg","OIDC_ISSUER":"https://oidc.example/cluster-1/"}}'
+  export SERVICE_ACCOUNT_NAME="np-42-production"
+  export SERVICE_ACCOUNT_NAMESPACE="apps"
+  export APPLICATION_ID="42"
+  export IAM_DIMENSION="environment"
+  export IAM_GKE_ENVIRONMENT="production"
+  export IAM_AKS_RELEASE_IDENTITY="true"
+  export CONTEXT='{"application":{"id":42,"nrn":"organization=1:account=2:namespace=3:application=42"}}'
+  export AWS_LOG="$BATS_TEST_TMPDIR/aws.log"
+  aws() { echo "$*" >> "$AWS_LOG"; return 1; }
+  export MOCK_LINKS='{"results":[]}'
+  np() {
+    if [[ -n "${MOCK_NP_ERROR:-}" ]]; then return 1; fi
+    echo "$MOCK_LINKS"
+  }
+  export -f aws np
+  source "$PROJECT_ROOT/k8s/utils/tests/azure_arm_mock"
+  azure_arm_mock_setup
+}
+
+@test "delete_role: aks keeps the identity and its credential when the service account stays" {
+  aks_delete_role_setup
+  export IAM_AKS_RELEASE_IDENTITY="false"
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "📋 IAM mode is aks and the service account stays, keeping the managed identity and its federated credential"
+  assert_empty "$(cat "$ARM_LOG")"
+  assert_empty "$(cat "$AWS_LOG" 2>/dev/null)"
+}
+
+@test "delete_role: aks removes the credential and deletes the identity once no scope or link uses it" {
+  aks_delete_role_setup
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "✅ Managed identity 'np-42-production' no longer trusts service account 'apps/np-42-production'"
+  assert_contains "$output" "✅ Managed identity 'np-42-production' deleted: no scope or service link of application 42 in 'production' uses it"
+  assert_equal "$(grep -c "^DELETE .*/federatedIdentityCredentials/" "$ARM_LOG")" "1"
+  assert_equal "$(grep -c "^DELETE .*/userAssignedIdentities/np-42-production?" "$ARM_LOG")" "1"
+  assert_empty "$(cat "$AWS_LOG" 2>/dev/null)"
+}
+
+@test "delete_role: aks keeps the identity while a service link of the application may hold a role on it" {
+  aks_delete_role_setup
+  export MOCK_LINKS='{"results":[{"id":"a","status":"active","dimensions":{"environment":"production"}}]}'
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "📋 Keeping managed identity 'np-42-production': 1 service link(s) of application 42 may hold a role on it"
+  assert_equal "$(grep -c "^DELETE .*/federatedIdentityCredentials/" "$ARM_LOG")" "1"
+  assert_equal "$(grep -c "^DELETE .*/userAssignedIdentities/np-42-production?" "$ARM_LOG")" "0"
+}
+
+@test "delete_role: aks keeps the identity when the links cannot be listed" {
+  aks_delete_role_setup
+  export MOCK_NP_ERROR="true"
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "⚠️  Keeping managed identity 'np-42-production': could not tell whether service links of application 42 still use it"
+  assert_equal "$(grep -c "^DELETE .*/userAssignedIdentities/np-42-production?" "$ARM_LOG")" "0"
+}
+
+@test "delete_role: aks never fails the scope delete when Azure refuses" {
+  aks_delete_role_setup
+  export MOCK_FIC_DELETE_STATUS=403
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "⚠️  could not remove the federated credential of 'apps/np-42-production' from identity 'np-42-production' (HTTP 403)"
+  assert_contains "$output" "• Remove it by hand: az identity federated-credential delete --identity-name np-42-production --resource-group apps-rg --name np-"
+  assert_equal "$(grep -c "^DELETE .*/userAssignedIdentities/np-42-production?" "$ARM_LOG")" "0"
+
+  export MOCK_FIC_DELETE_STATUS=204 MOCK_IDENTITY_DELETE_STATUS=403
+  run bash -c 'source "$SCRIPT"'
+  assert_equal "$status" "0"
+  assert_contains "$output" "⚠️  Keeping managed identity 'np-42-production': could not delete identity 'np-42-production' (HTTP 403): identity delete refused"
+}
+
+@test "delete_role: aks keeps everything when IAM.AKS.RESOURCE_GROUP is not set" {
+  aks_delete_role_setup
+  export IAM='{"ENABLED":"true","MODE":"aks"}'
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "⚠️  Keeping managed identity 'np-42-production' as it is: IAM.AKS.RESOURCE_GROUP is not set"
+  assert_empty "$(cat "$ARM_LOG")"
+}

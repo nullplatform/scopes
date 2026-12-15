@@ -1803,3 +1803,22 @@ SCRIPT
 
   assert_equal "$(echo "$CONTEXT" | jq -r '.service_account_name')" "np-400-dev"
 }
+
+@test "service account: aks runs the pods under the application and environment service account and tells the templates the mode" {
+  setup_full_build_context
+  export IAM='{"ENABLED":"true","MODE":"aks","AKS":{"RESOURCE_GROUP":"apps-rg"}}'
+  CONTEXT=$(echo "$CONTEXT" | jq '.application.id = 400 | .scope.dimensions = {"environment": "QA-1"}')
+
+  source "$SCRIPT"
+
+  assert_equal "$(echo "$CONTEXT" | jq -r '.service_account_name')" "np-400-qa-1"
+  assert_equal "$(echo "$CONTEXT" | jq -r '.iam_mode')" "aks"
+}
+
+@test "service account: without IAM the templates get an empty mode" {
+  setup_full_build_context
+
+  source "$SCRIPT"
+
+  assert_equal "$(echo "$CONTEXT" | jq -r '.iam_mode')" ""
+}

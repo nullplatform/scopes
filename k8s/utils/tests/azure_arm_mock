@@ -1,0 +1,88 @@
+#!/bin/bash
+# Sourceable curl mock for the tests of utils/azure_app_identity and of the
+# scripts that use it. It answers the Azure token endpoint and the ARM calls on
+# user-assigned identities and their federated credentials, and writes one
+# "<method> <url> <body>" line per ARM call to $ARM_LOG.
+#
+# Answers come from these variables (default in brackets):
+#   MOCK_TOKEN_STATUS [200]
+#   MOCK_IDENTITY_STATUS [200], MOCK_IDENTITY_TAGS [application 42, production]
+#   MOCK_IDENTITY_PUT_STATUS [201], MOCK_IDENTITY_DELETE_STATUS [204]
+#   MOCK_RG_STATUS [200]
+#   MOCK_FIC_STATUS [201], MOCK_FIC_CONFLICTS [0] (PUTs answered 409 first)
+#   MOCK_FIC_DELETE_STATUS [204]
+
+azure_arm_mock_setup() {
+  export ARM_LOG="$BATS_TEST_TMPDIR/arm.log"
+  export AZURE_TENANT_ID="tenant-1"
+  export AZURE_CLIENT_ID="agent-client-id"
+  export AZURE_CLIENT_SECRET="secret"
+  export AZURE_SUBSCRIPTION_ID="sub-1"
+  export AZURE_APP_IDENTITY_WRITE_WAIT_SECONDS=0
+  unset AZURE_FEDERATED_TOKEN_FILE AZURE_APP_IDENTITY_TOKEN
+  : > "$ARM_LOG"
+
+  curl() {
+    local method="GET" url="" body="" prev="" arg
+    for arg in "$@"; do
+      case "$prev" in
+        -X) method="$arg" ;;
+        --data) body="$arg" ;;
+      esac
+      case "$arg" in https://*) url="$arg" ;; esac
+      prev="$arg"
+    done
+
+    if [[ "$url" == *login.microsoftonline.com* ]]; then
+      printf '{"access_token":"arm-token","error_description":"token refused"}\n__HTTP_CODE__:%s' "${MOCK_TOKEN_STATUS:-200}"
+      return 0
+    fi
+
+    echo "$method $url $body" >> "$ARM_LOG"
+    local status="500" answer='{"error":{"message":"unexpected call"}}'
+    local tags="${MOCK_IDENTITY_TAGS:-}"
+    [ -n "$tags" ] || tags='{"application_id":"42","environment":"production"}'
+    local identity="{\"tags\":$tags,\"properties\":{\"clientId\":\"app-client-id\",\"principalId\":\"app-principal-id\"}}"
+    case "$method $url" in
+      "PUT "*"/federatedIdentityCredentials/"*)
+        local count_file="$BATS_TEST_TMPDIR/fic_puts" count
+        count=$(($(cat "$count_file" 2>/dev/null || echo 0) + 1))
+        echo "$count" > "$count_file"
+        if [ "$count" -le "${MOCK_FIC_CONFLICTS:-0}" ]; then status="409"; else status="${MOCK_FIC_STATUS:-201}"; fi
+        answer='{"error":{"message":"credential refused"}}'
+        ;;
+      "DELETE "*"/federatedIdentityCredentials/"*)
+        status="${MOCK_FIC_DELETE_STATUS:-204}"
+        answer='{"error":{"message":"credential delete refused"}}'
+        ;;
+      "GET "*"/userAssignedIdentities/"*)
+        status="${MOCK_IDENTITY_STATUS:-200}"
+        if [ "$status" = "200" ]; then answer="$identity"; else answer='{"error":{"message":"identity not readable"}}'; fi
+        ;;
+      "PUT "*"/userAssignedIdentities/"*)
+        status="${MOCK_IDENTITY_PUT_STATUS:-201}"
+        if [ "$status" = "201" ]; then answer="$identity"; else answer='{"error":{"message":"identity create refused"}}'; fi
+        ;;
+      "DELETE "*"/userAssignedIdentities/"*)
+        status="${MOCK_IDENTITY_DELETE_STATUS:-204}"
+        answer='{"error":{"message":"identity delete refused"}}'
+        ;;
+      "GET "*"/resourceGroups/"*)
+        status="${MOCK_RG_STATUS:-200}"
+        if [ "$status" = "200" ]; then answer='{"location":"westus3"}'; else answer='{"error":{"message":"resource group not found"}}'; fi
+        ;;
+    esac
+    printf '%s\n__HTTP_CODE__:%s' "$answer" "$status"
+  }
+  export -f curl
+}
+
+# azure_arm_mock_token_file <issuer>: a projected token whose payload carries
+# that issuer, as the workload identity webhook mounts it.
+azure_arm_mock_token_file() {
+  local file="$BATS_TEST_TMPDIR/federated-token" payload
+  payload=$(printf '{"iss":"%s","sub":"system:serviceaccount:nullplatform-tools:nullplatform-agent"}' "$1" | base64 | tr -d '=\n' | tr '/+' '_-')
+  printf 'header.%s.signature' "$payload" > "$file"
+  export AZURE_FEDERATED_TOKEN_FILE="$file"
+  unset AZURE_CLIENT_SECRET
+}

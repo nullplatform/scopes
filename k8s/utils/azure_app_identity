@@ -1,0 +1,304 @@
+#!/bin/bash
+# Sourceable helpers for IAM.MODE aks: the application identity of AKS
+# Workload Identity.
+#
+# Every application has one user-assigned managed identity per environment,
+# np-<application id>-<environment>, the same name as its Kubernetes service
+# account. It is shared with the Azure App Service scope and with the services
+# that grant roles to it when they are linked (such as
+# services-azure-cosmos-db), whichever comes first, so the name, the resource
+# group and the tags are a contract: do not change them here alone.
+#
+#   name   np-<application id>-<environment>
+#   tags   application_id, environment, managed_by=nullplatform
+#
+# The identity trusts the service account through a federated credential whose
+# issuer is the cluster's OIDC issuer and whose subject is
+# system:serviceaccount:<namespace>:<service account>.
+#
+# Every function returns 1 with the reason in AZURE_APP_IDENTITY_ERROR and
+# never logs or exits, so the caller decides whether the failure is fatal.
+#
+# Requires: curl, jq, and the workflow's Azure credentials (AZURE_TENANT_ID,
+# AZURE_CLIENT_ID and the projected token or AZURE_CLIENT_SECRET).
+
+# The variables set here are read by the scripts that source this file.
+# shellcheck disable=SC2034
+
+_AZURE_APP_IDENTITY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
+if [[ "$(type -t azure_grant_args 2>/dev/null)" != "function" ]]; then
+  source "$_AZURE_APP_IDENTITY_DIR/azure_identity_lib"
+fi
+
+AZURE_APP_IDENTITY_API_VERSION="2023-01-31"
+AZURE_APP_IDENTITY_ARM="https://management.azure.com"
+AZURE_APP_IDENTITY_AUDIENCE="api://AzureADTokenExchange"
+AZURE_APP_IDENTITY_WRITE_ATTEMPTS="${AZURE_APP_IDENTITY_WRITE_ATTEMPTS:-5}"
+AZURE_APP_IDENTITY_WRITE_WAIT_SECONDS="${AZURE_APP_IDENTITY_WRITE_WAIT_SECONDS:-3}"
+
+# azure_app_identity_configuration <iam_json>
+# Sets AZURE_APP_IDENTITY_SUBSCRIPTION_ID, AZURE_APP_IDENTITY_RESOURCE_GROUP
+# and AZURE_APP_IDENTITY_ISSUER from IAM.AKS, falling back to the scope's own
+# subscription and to the issuer of the agent's projected token.
+azure_app_identity_configuration() {
+  local iam="${1:-"{}"}"
+  AZURE_APP_IDENTITY_ERROR=""
+
+  AZURE_APP_IDENTITY_RESOURCE_GROUP=$(echo "$iam" | jq -r '.AKS.RESOURCE_GROUP // ""')
+  AZURE_APP_IDENTITY_SUBSCRIPTION_ID=$(echo "$iam" | jq -r '.AKS.SUBSCRIPTION_ID // ""')
+  AZURE_APP_IDENTITY_ISSUER=$(echo "$iam" | jq -r '.AKS.OIDC_ISSUER // ""')
+
+  if [ -z "$AZURE_APP_IDENTITY_SUBSCRIPTION_ID" ]; then
+    AZURE_APP_IDENTITY_SUBSCRIPTION_ID="${AZURE_SUBSCRIPTION_ID:-}"
+  fi
+  if [ -z "$AZURE_APP_IDENTITY_SUBSCRIPTION_ID" ]; then
+    AZURE_APP_IDENTITY_SUBSCRIPTION_ID=$(echo "${CONTEXT:-"{}"}" \
+      | jq -r '.providers["scope-configurations"].networking.azure_subscription_id // ""' 2>/dev/null || true)
+  fi
+  if [ -z "$AZURE_APP_IDENTITY_ISSUER" ]; then
+    AZURE_APP_IDENTITY_ISSUER=$(azure_token_claim "${AZURE_FEDERATED_TOKEN_FILE:-}" iss)
+  fi
+
+  if [ -z "$AZURE_APP_IDENTITY_RESOURCE_GROUP" ]; then
+    AZURE_APP_IDENTITY_ERROR="IAM.AKS.RESOURCE_GROUP is not set"
+    return 1
+  fi
+  if [ -z "$AZURE_APP_IDENTITY_SUBSCRIPTION_ID" ]; then
+    AZURE_APP_IDENTITY_ERROR="no Azure subscription: set IAM.AKS.SUBSCRIPTION_ID or AZURE_SUBSCRIPTION_ID"
+    return 1
+  fi
+  if [ -z "$AZURE_APP_IDENTITY_ISSUER" ]; then
+    AZURE_APP_IDENTITY_ERROR="no OIDC issuer: the agent has no projected token to read it from, set IAM.AKS.OIDC_ISSUER"
+    return 1
+  fi
+}
+
+_azure_app_identity_url() {
+  printf '%s/subscriptions/%s/resourceGroups/%s/providers/Microsoft.ManagedIdentity/userAssignedIdentities/%s' \
+    "$AZURE_APP_IDENTITY_ARM" "$AZURE_APP_IDENTITY_SUBSCRIPTION_ID" "$AZURE_APP_IDENTITY_RESOURCE_GROUP" "$1"
+}
+
+# Sets AZURE_APP_IDENTITY_TOKEN once per shell.
+_azure_app_identity_token() {
+  local response code
+  [ -n "${AZURE_APP_IDENTITY_TOKEN:-}" ] && return 0
+
+  azure_grant_args
+  response=$(curl --http1.1 -s -w "\n__HTTP_CODE__:%{http_code}" -X POST \
+    "https://login.microsoftonline.com/${AZURE_TENANT_ID:-}/oauth2/v2.0/token" \
+    -H "Content-Type: application/x-www-form-urlencoded" \
+    -d "client_id=${AZURE_CLIENT_ID:-}" \
+    "${AZURE_GRANT_ARGS[@]}" \
+    -d "scope=https://management.azure.com/.default" \
+    -d "grant_type=client_credentials" \
+    --connect-timeout 10 --max-time 30 2>&1) || {
+    AZURE_APP_IDENTITY_ERROR="could not reach the Azure token endpoint"
+    return 1
+  }
+  code=$(echo "$response" | grep -o "__HTTP_CODE__:[0-9]*" | cut -d: -f2 || true)
+  response=$(echo "$response" | sed 's/__HTTP_CODE__:[0-9]*//')
+  if [ "${code:-0}" != "200" ]; then
+    AZURE_APP_IDENTITY_ERROR="the Azure token request returned HTTP ${code:-unknown}: $(echo "$response" | jq -r '.error_description // empty' 2>/dev/null | head -1)"
+    return 1
+  fi
+  AZURE_APP_IDENTITY_TOKEN=$(echo "$response" | jq -r '.access_token // ""' 2>/dev/null || true)
+  if [ -z "$AZURE_APP_IDENTITY_TOKEN" ]; then
+    AZURE_APP_IDENTITY_ERROR="the Azure token response has no access token"
+    return 1
+  fi
+}
+
+# _azure_app_identity_arm <method> <url> [body]
+# Sets AZURE_APP_IDENTITY_STATUS and AZURE_APP_IDENTITY_BODY.
+_azure_app_identity_arm() {
+  local response
+  local args=(--http1.1 -s -X "$1" "$2" -H "Authorization: Bearer ${AZURE_APP_IDENTITY_TOKEN}"
+    -H "Content-Type: application/json" -w "\n__HTTP_CODE__:%{http_code}" --connect-timeout 10 --max-time 60)
+  [ -n "${3:-}" ] && args+=(--data "$3")
+
+  AZURE_APP_IDENTITY_STATUS=""
+  AZURE_APP_IDENTITY_BODY=""
+  response=$(curl "${args[@]}" 2>&1) || {
+    AZURE_APP_IDENTITY_ERROR="could not reach the Azure API"
+    return 1
+  }
+  AZURE_APP_IDENTITY_STATUS=$(echo "$response" | grep -o "__HTTP_CODE__:[0-9]*" | cut -d: -f2 || true)
+  AZURE_APP_IDENTITY_BODY=$(echo "$response" | sed 's/__HTTP_CODE__:[0-9]*//')
+}
+
+_azure_app_identity_api_error() {
+  echo "$AZURE_APP_IDENTITY_BODY" | jq -r '.error.message // empty' 2>/dev/null | head -1 || true
+}
+
+_azure_app_identity_sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum | cut -d' ' -f1
+  else
+    shasum -a 256 | cut -d' ' -f1
+  fi
+}
+
+# azure_app_identity_ensure <name> <application_id> <environment>
+# Creates the identity if it is missing and sets AZURE_APP_IDENTITY_CLIENT_ID.
+# One with that name but other application_id/environment tags belongs to
+# something else: it is refused, never adopted.
+azure_app_identity_ensure() {
+  local name="$1" application_id="$2" environment="$3" url location payload tags
+  AZURE_APP_IDENTITY_ERROR=""
+  AZURE_APP_IDENTITY_CLIENT_ID=""
+  AZURE_APP_IDENTITY_CREATED="false"
+
+  _azure_app_identity_token || return 1
+  url="$(_azure_app_identity_url "$name")?api-version=$AZURE_APP_IDENTITY_API_VERSION"
+
+  _azure_app_identity_arm GET "$url" || return 1
+  case "$AZURE_APP_IDENTITY_STATUS" in
+    200)
+      tags=$(echo "$AZURE_APP_IDENTITY_BODY" | jq -r '[.tags.application_id // "", .tags.environment // ""] | join(" ")' 2>/dev/null || true)
+      if [ "$tags" != "$application_id $environment" ]; then
+        AZURE_APP_IDENTITY_ERROR="identity '$name' in resource group '$AZURE_APP_IDENTITY_RESOURCE_GROUP' has application_id/environment tags '$tags', not '$application_id $environment'"
+        return 1
+      fi
+      ;;
+    404)
+      _azure_app_identity_arm GET "$AZURE_APP_IDENTITY_ARM/subscriptions/$AZURE_APP_IDENTITY_SUBSCRIPTION_ID/resourceGroups/$AZURE_APP_IDENTITY_RESOURCE_GROUP?api-version=2021-04-01" || return 1
+      if [ "$AZURE_APP_IDENTITY_STATUS" != "200" ]; then
+        AZURE_APP_IDENTITY_ERROR="could not read resource group '$AZURE_APP_IDENTITY_RESOURCE_GROUP' (HTTP ${AZURE_APP_IDENTITY_STATUS:-unknown}): $(_azure_app_identity_api_error)"
+        return 1
+      fi
+      location=$(echo "$AZURE_APP_IDENTITY_BODY" | jq -r '.location // ""')
+      payload=$(jq -nc --arg l "$location" --arg a "$application_id" --arg e "$environment" \
+        '{location: $l, tags: {application_id: $a, environment: $e, managed_by: "nullplatform"}}')
+      _azure_app_identity_arm PUT "$url" "$payload" || return 1
+      if [ "$AZURE_APP_IDENTITY_STATUS" != "200" ] && [ "$AZURE_APP_IDENTITY_STATUS" != "201" ]; then
+        AZURE_APP_IDENTITY_ERROR="could not create identity '$name' in resource group '$AZURE_APP_IDENTITY_RESOURCE_GROUP' (HTTP ${AZURE_APP_IDENTITY_STATUS:-unknown}): $(_azure_app_identity_api_error)"
+        return 1
+      fi
+      AZURE_APP_IDENTITY_CREATED="true"
+      ;;
+    *)
+      AZURE_APP_IDENTITY_ERROR="could not read identity '$name' in resource group '$AZURE_APP_IDENTITY_RESOURCE_GROUP' (HTTP ${AZURE_APP_IDENTITY_STATUS:-unknown}): $(_azure_app_identity_api_error)"
+      return 1
+      ;;
+  esac
+
+  AZURE_APP_IDENTITY_CLIENT_ID=$(echo "$AZURE_APP_IDENTITY_BODY" | jq -r '.properties.clientId // ""' 2>/dev/null || true)
+  if [ -z "$AZURE_APP_IDENTITY_CLIENT_ID" ]; then
+    AZURE_APP_IDENTITY_ERROR="identity '$name' has no client id"
+    return 1
+  fi
+}
+
+# azure_app_identity_credential_name <namespace> <service_account>
+# The federated credential of a cluster and service account: its name comes
+# from the issuer and the subject, so the same pair always maps to the same
+# credential and two clusters never share one.
+azure_app_identity_credential_name() {
+  printf 'np-%s' "$(printf '%s|system:serviceaccount:%s:%s' "$AZURE_APP_IDENTITY_ISSUER" "$1" "$2" | _azure_app_identity_sha256 | cut -c1-32)"
+}
+
+# azure_app_identity_federate <name> <namespace> <service_account>
+# Makes the identity trust the service account. Azure refuses concurrent
+# credential writes on one identity (two scopes of the application created at
+# once), so a conflict is retried.
+azure_app_identity_federate() {
+  local name="$1" namespace="$2" service_account="$3" url payload attempt=1
+  AZURE_APP_IDENTITY_ERROR=""
+
+  _azure_app_identity_token || return 1
+  url="$(_azure_app_identity_url "$name")/federatedIdentityCredentials/$(azure_app_identity_credential_name "$namespace" "$service_account")?api-version=$AZURE_APP_IDENTITY_API_VERSION"
+  payload=$(jq -nc --arg i "$AZURE_APP_IDENTITY_ISSUER" --arg s "system:serviceaccount:$namespace:$service_account" \
+    --arg a "$AZURE_APP_IDENTITY_AUDIENCE" '{properties: {issuer: $i, subject: $s, audiences: [$a]}}')
+
+  while true; do
+    _azure_app_identity_arm PUT "$url" "$payload" || return 1
+    case "$AZURE_APP_IDENTITY_STATUS" in
+      200 | 201) return 0 ;;
+      409 | 429)
+        if [ "$attempt" -lt "$AZURE_APP_IDENTITY_WRITE_ATTEMPTS" ]; then
+          attempt=$((attempt + 1))
+          sleep "$AZURE_APP_IDENTITY_WRITE_WAIT_SECONDS"
+          continue
+        fi
+        ;;
+    esac
+    AZURE_APP_IDENTITY_ERROR="could not federate identity '$name' with service account '$namespace/$service_account' (HTTP ${AZURE_APP_IDENTITY_STATUS:-unknown}): $(_azure_app_identity_api_error)"
+    return 1
+  done
+}
+
+# azure_app_identity_unfederate <name> <namespace> <service_account>
+# Removes the credential of this cluster's service account. A missing
+# credential or identity is fine.
+azure_app_identity_unfederate() {
+  local name="$1" namespace="$2" service_account="$3" url
+  AZURE_APP_IDENTITY_ERROR=""
+
+  _azure_app_identity_token || return 1
+  url="$(_azure_app_identity_url "$name")/federatedIdentityCredentials/$(azure_app_identity_credential_name "$namespace" "$service_account")?api-version=$AZURE_APP_IDENTITY_API_VERSION"
+  _azure_app_identity_arm DELETE "$url" || return 1
+  case "$AZURE_APP_IDENTITY_STATUS" in
+    200 | 204 | 404) return 0 ;;
+  esac
+  AZURE_APP_IDENTITY_ERROR="could not remove the federated credential of '$namespace/$service_account' from identity '$name' (HTTP ${AZURE_APP_IDENTITY_STATUS:-unknown}): $(_azure_app_identity_api_error)"
+  return 1
+}
+
+# azure_app_identity_links_left <application_nrn> <dimension> <environment>
+# Echoes how many service links of the application may hold a role on the
+# identity: the ones of that environment and the ones with no such dimension.
+azure_app_identity_links_left() {
+  local links
+  AZURE_APP_IDENTITY_ERROR=""
+  if [ -z "$1" ] || ! links=$(np link list --nrn "$1" --show-descendants --all --format json 2>/dev/null); then
+    AZURE_APP_IDENTITY_ERROR="could not list the service links of the application"
+    return 1
+  fi
+  echo "$links" | jq -r --arg d "$2" --arg environment "$3" '
+    (if type == "array" then . elif type == "object" and (.results | type) == "array" then .results else error("unexpected np link list output") end)
+    | [.[]
+        | select(.status != "archived" and .status != "cancelled")
+        | select((.dimensions[$d] // null) as $value
+            | $value == null or ($value | tostring | ascii_downcase) == $environment)
+      ] | length' 2>/dev/null || {
+    AZURE_APP_IDENTITY_ERROR="could not read the service links of the application"
+    return 1
+  }
+}
+
+# azure_app_identity_delete <name> <application_id> <environment>
+# Deletes the identity if it is the one of this application and environment.
+# A recreated identity has another principal id, and every role granted to the
+# old one is lost without an error: call it only once nothing uses it.
+azure_app_identity_delete() {
+  local name="$1" application_id="$2" environment="$3" url tags
+  AZURE_APP_IDENTITY_ERROR=""
+  AZURE_APP_IDENTITY_DELETED="false"
+
+  _azure_app_identity_token || return 1
+  url="$(_azure_app_identity_url "$name")?api-version=$AZURE_APP_IDENTITY_API_VERSION"
+  _azure_app_identity_arm GET "$url" || return 1
+  case "$AZURE_APP_IDENTITY_STATUS" in
+    404) return 0 ;;
+    200) ;;
+    *)
+      AZURE_APP_IDENTITY_ERROR="could not read identity '$name' (HTTP ${AZURE_APP_IDENTITY_STATUS:-unknown}): $(_azure_app_identity_api_error)"
+      return 1
+      ;;
+  esac
+  tags=$(echo "$AZURE_APP_IDENTITY_BODY" | jq -r '[.tags.application_id // "", .tags.environment // ""] | join(" ")' 2>/dev/null || true)
+  if [ "$tags" != "$application_id $environment" ]; then
+    AZURE_APP_IDENTITY_ERROR="identity '$name' has application_id/environment tags '$tags', not '$application_id $environment'"
+    return 1
+  fi
+
+  _azure_app_identity_arm DELETE "$url" || return 1
+  case "$AZURE_APP_IDENTITY_STATUS" in
+    200 | 202 | 204 | 404)
+      AZURE_APP_IDENTITY_DELETED="true"
+      return 0
+      ;;
+  esac
+  AZURE_APP_IDENTITY_ERROR="could not delete identity '$name' (HTTP ${AZURE_APP_IDENTITY_STATUS:-unknown}): $(_azure_app_identity_api_error)"
+  return 1
+}

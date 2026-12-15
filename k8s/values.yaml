@@ -77,10 +77,23 @@ configuration:
 #    # lists the scopes with np; if that fails it is kept). Grant it GCP roles through
 #    # principal://iam.googleapis.com/projects/<number>/locations/global/workloadIdentityPools/<project>.svc.id.goog/subject/ns/<namespace>/sa/<service account>.
 #    # PREFIX, ROLE, PATH and TAGS are ignored in gke mode.
+#    # aks does what gke does and, for AKS Workload Identity, federates that service
+#    # account with the application's managed identity of the same name, creating the
+#    # identity if no scope or linked service made it yet. It annotates the service
+#    # account with the identity's client id and labels the pods
+#    # azure.workload.identity/use. It needs AKS.RESOURCE_GROUP.
 #    DIMENSION: environment
-#    # gke only: the scope dimension whose value names the service account (default
+#    # gke and aks: the scope dimension whose value names the service account (default
 #    # environment). It must match the identity_dimension of the services that grant
-#    # access to it (e.g. services-gcp-cloud-storage).
+#    # access to it (e.g. services-gcp-cloud-storage, services-azure-cosmos-db).
+#    AKS:
+#      # aks only. The resource group of the application identities: the same one the
+#      # Azure App Service scope and the linked services use.
+#      RESOURCE_GROUP: my-apps-rg
+#      # Defaults to the scope's AZURE_SUBSCRIPTION_ID.
+#      SUBSCRIPTION_ID: 00000000-0000-0000-0000-000000000000
+#      # Defaults to the issuer of the agent's own workload identity token.
+#      OIDC_ISSUER: https://<region>.oic.prod-aks.azure.com/<tenant id>/<cluster id>/
 #    PATH: /nullplatform/custom-scopes/
 #    TAGS:
 #      team: "{.namespace.slug}"
