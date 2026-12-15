@@ -30,6 +30,11 @@ case "$SERVICE_ACTION_TYPE" in
     ;;
 esac
 
+if [[ ! "$ACTION_TO_EXECUTE" =~ ^[A-Za-z0-9_-]+$ ]]; then
+  echo "❌ Invalid scope action: '$ACTION_TO_EXECUTE'"
+  exit 1
+fi
+
 WORKFLOW_PATH="$SERVICE_PATH/scope/workflows/$ACTION_TO_EXECUTE.yaml"
 
 if [[ ! -f "$WORKFLOW_PATH" ]]; then
@@ -45,10 +50,10 @@ else
   OVERRIDES_WORKFLOW_PATH="$OVERRIDES_PATH/scope/workflows/$ACTION_TO_EXECUTE.yaml"
 fi
 
-CMD="np service workflow exec --workflow $WORKFLOW_PATH --build-context --include-secrets"
+CMD=(np service workflow exec --workflow "$WORKFLOW_PATH" --build-context --include-secrets)
 
 if np service workflow exec --help 2>&1 | grep -q "\-\-no-params"; then
-  CMD="$CMD --no-params"
+  CMD+=(--no-params)
 fi
 
 IFS=',' read -ra OVERRIDE_PATHS <<< "$OVERRIDES_PATH"
@@ -57,10 +62,10 @@ for path in "${OVERRIDE_PATHS[@]}"; do
   path=$(echo "$path" | xargs)
   OVERRIDE_WORKFLOW_PATH="$path/scope/workflows/$ACTION_TO_EXECUTE.yaml"
   if [[ -f "$OVERRIDE_WORKFLOW_PATH" ]]; then
-    CMD="$CMD --overrides $OVERRIDE_WORKFLOW_PATH"
+    CMD+=(--overrides "$OVERRIDE_WORKFLOW_PATH")
   fi
 done
 
-echo "Executing command: $CMD"
-eval $CMD
+echo "Executing command: ${CMD[*]}"
+"${CMD[@]}"
 
