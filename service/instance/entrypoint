@@ -16,7 +16,7 @@ fi
 
 WORKFLOW_PATH="$SERVICE_PATH/instance/workflows/list.yaml"
 
-CMD="np service workflow exec --no-output --workflow $WORKFLOW_PATH"
+CMD=(np service workflow exec --no-output --workflow "$WORKFLOW_PATH")
 
 IFS=',' read -ra OVERRIDE_PATHS <<< "$OVERRIDES_PATH"
 for path in "${OVERRIDE_PATHS[@]}"; do
@@ -24,8 +24,8 @@ for path in "${OVERRIDE_PATHS[@]}"; do
   path=$(echo "$path" | xargs)
   OVERRIDE_WORKFLOW_PATH="$path/instance/workflows/$ACTION_TO_EXECUTE.yaml"
   if [[ -f "$OVERRIDE_WORKFLOW_PATH" ]]; then
-    CMD="$CMD --overrides $OVERRIDE_WORKFLOW_PATH"
+    CMD+=(--overrides "$OVERRIDE_WORKFLOW_PATH")
   fi
 done
 
-eval "$CMD"
+"${CMD[@]}"

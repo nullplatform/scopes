@@ -148,6 +148,7 @@ setup() {
   [ "$status" -eq 1 ]
   assert_contains "$output" "❌ Failed to CREATE Route53 record"
   assert_contains "$output" "📋 Zone ID: Z_PRIVATE_123"
+  assert_contains "$output" "📋 AWS error: An error occurred (AccessDenied)"
   assert_contains "$output" "💡 Possible causes:"
   assert_contains "$output" "The agent may lack Route53 permissions"
   assert_contains "$output" "🔧 How to fix:"
@@ -193,4 +194,70 @@ setup() {
   assert_contains "$output" "📝 DELETING Route53 record in hosted zone: Z_PRIVATE_123"
   assert_contains "$output" "✅ Successfully DELETED private Route53 record"
   assert_contains "$output" "✨ Route53 DNS configuration completed"
+}
+
+# =============================================================================
+# DELETE: record points to another load balancer
+# =============================================================================
+@test "manage_route: DELETE removes the record with its current values when they do not match" {
+  export HOSTED_PUBLIC_ZONE_ID="null"
+  export CALLS_FILE="$BATS_TEST_TMPDIR/calls"
+
+  aws() {
+    echo "$*" >> "$CALLS_FILE"
+    case "$*" in
+      *"describe-load-balancers"*)
+        echo "my-alb-dns.us-east-1.elb.amazonaws.com Z_ELB_789"
+        ;;
+      *"list-resource-record-sets"*)
+        echo '{"Name":"test.nullapps.io.","Type":"A","AliasTarget":{"HostedZoneId":"Z_ELB_789","DNSName":"old-alb-dns.us-east-1.elb.amazonaws.com.","EvaluateTargetHealth":false}}'
+        ;;
+      *"change-resource-record-sets"*"old-alb-dns"*)
+        echo '{"ChangeInfo":{"Status":"PENDING"}}'
+        ;;
+      *"change-resource-record-sets"*)
+        echo "An error occurred (InvalidChangeBatch): Tried to delete resource record set [name='test.nullapps.io.', type='A'] but the values provided do not match the current values" >&2
+        return 1
+        ;;
+    esac
+  }
+  export -f aws
+
+  run bash "$SCRIPT" --action=DELETE
+
+  [ "$status" -eq 0 ]
+  assert_contains "$output" "deleting its current value: \"old-alb-dns.us-east-1.elb.amazonaws.com.\""
+  assert_contains "$output" "✅ Successfully DELETED private Route53 record"
+  assert_contains "$output" "✨ Route53 DNS configuration completed"
+  assert_contains "$(cat "$CALLS_FILE")" "old-alb-dns"
+}
+
+# =============================================================================
+# DELETE: mismatch and the current record cannot be read
+# =============================================================================
+@test "manage_route: DELETE fails with the AWS error when the current record cannot be read" {
+  export HOSTED_PUBLIC_ZONE_ID="null"
+
+  aws() {
+    case "$*" in
+      *"describe-load-balancers"*)
+        echo "my-alb-dns.us-east-1.elb.amazonaws.com Z_ELB_789"
+        ;;
+      *"list-resource-record-sets"*)
+        echo "An error occurred (AccessDenied)" >&2
+        return 1
+        ;;
+      *"change-resource-record-sets"*)
+        echo "An error occurred (InvalidChangeBatch): but the values provided do not match the current values" >&2
+        return 1
+        ;;
+    esac
+  }
+  export -f aws
+
+  run bash "$SCRIPT" --action=DELETE
+
+  [ "$status" -eq 1 ]
+  assert_contains "$output" "❌ Failed to DELETE Route53 record"
+  assert_contains "$output" "📋 AWS error: An error occurred (InvalidChangeBatch): but the values provided do not match the current values"
 }

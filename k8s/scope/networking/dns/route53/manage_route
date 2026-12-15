@@ -45,6 +45,14 @@ fi
 
 log info "✅ Found load balancer DNS: $ELB_DNS_NAME"
 
+change_record() {
+    aws route53 change-resource-record-sets \
+        --hosted-zone-id "$1" \
+        --region "$REGION" \
+        --no-paginate \
+        --change-batch "$(jq -cn --arg action "$2" --argjson record "$3" '{Changes: [{Action: $action, ResourceRecordSet: $record}]}')" 2>&1
+}
+
 HOSTED_ZONES=()
 ZONE_TYPES=()
 
@@ -68,34 +76,45 @@ for i in "${!HOSTED_ZONES[@]}"; do
     log debug "📝 ${ACTION%E}ING Route53 record in hosted zone: $ZONE_ID"
     log debug "📋 Domain: $SCOPE_DOMAIN -> $ELB_DNS_NAME"
 
-    ROUTE53_OUTPUT=$(aws route53 change-resource-record-sets \
-        --hosted-zone-id "$ZONE_ID" \
-        --region "$REGION" \
-        --no-paginate \
-        --change-batch "{
-            \"Changes\": [
-                {
-                    \"Action\": \"$ACTION\",
-                    \"ResourceRecordSet\": {
-                        \"Name\": \"$SCOPE_DOMAIN\",
-                        \"Type\": \"A\",
-                        \"AliasTarget\": {
-                            \"HostedZoneId\": \"$ELB_HOSTED_ZONE_ID\",
-                            \"DNSName\": \"$ELB_DNS_NAME\",
-                            \"EvaluateTargetHealth\": false
-                        }
-                    }
-                }
-            ]
-        }" 2>&1) || {
+    RECORD_SET="{
+        \"Name\": \"$SCOPE_DOMAIN\",
+        \"Type\": \"A\",
+        \"AliasTarget\": {
+            \"HostedZoneId\": \"$ELB_HOSTED_ZONE_ID\",
+            \"DNSName\": \"$ELB_DNS_NAME\",
+            \"EvaluateTargetHealth\": false
+        }
+    }"
 
-            if [[ "$ACTION" == "DELETE" ]] && [[ "$ROUTE53_OUTPUT" == *"InvalidChangeBatch"* ]] && [[ "$ROUTE53_OUTPUT" == *"but it was not found"* ]]; then
-          log debug "📋 Route53 record for $SCOPE_DOMAIN does not exist in zone $ZONE_ID, skipping deletion"
-          continue
+    if ! ROUTE53_OUTPUT=$(change_record "$ZONE_ID" "$ACTION" "$RECORD_SET"); then
+        if [[ "$ACTION" == "DELETE" ]] && [[ "$ROUTE53_OUTPUT" == *"InvalidChangeBatch"* ]] && [[ "$ROUTE53_OUTPUT" == *"but it was not found"* ]]; then
+            log debug "📋 Route53 record for $SCOPE_DOMAIN does not exist in zone $ZONE_ID, skipping deletion"
+            continue
+        fi
+
+        # DELETE must match the record exactly; it may point to a load balancer that no longer exists.
+        if [[ "$ACTION" == "DELETE" ]] && [[ "$ROUTE53_OUTPUT" == *"values provided do not match"* ]]; then
+            CURRENT_RECORD=$(aws route53 list-resource-record-sets \
+                --hosted-zone-id "$ZONE_ID" \
+                --start-record-name "${SCOPE_DOMAIN}." \
+                --start-record-type "A" \
+                --max-items 1 \
+                --query "ResourceRecordSets[?Name=='${SCOPE_DOMAIN}.' && Type=='A'] | [0]" \
+                --output json \
+                --region "$REGION" 2>&1) || CURRENT_RECORD=""
+
+            if [[ -n "$CURRENT_RECORD" ]] && [[ "$CURRENT_RECORD" != "null" ]]; then
+                log warn "⚠️  Route53 record for $SCOPE_DOMAIN points elsewhere, deleting its current value: $(echo "$CURRENT_RECORD" | jq -c '.AliasTarget.DNSName // .ResourceRecords')"
+                ROUTE53_OUTPUT=$(change_record "$ZONE_ID" "DELETE" "$CURRENT_RECORD") && {
+                    log info "✅ Successfully DELETED $ZONE_TYPE Route53 record"
+                    continue
+                }
+            fi
         fi
 
         log error "❌ Failed to $ACTION Route53 record"
         log error "📋 Zone ID: $ZONE_ID"
+        log error "📋 AWS error: $ROUTE53_OUTPUT"
         log error ""
         log error "💡 Possible causes:"
         log error "   The agent may lack Route53 permissions"
@@ -105,7 +124,7 @@ for i in "${!HOSTED_ZONES[@]}"; do
         log error "   • Verify the hosted zone ID is correct"
         log error ""
         exit 1
-    }
+    fi
 
     log info "✅ Successfully ${ACTION%E}ED $ZONE_TYPE Route53 record"
 done

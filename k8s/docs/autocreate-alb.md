@@ -37,6 +37,8 @@ All three keys are also readable from `providers.container-orchestration.balance
 
 When scope A triggers autocreate, the provider is patched **before** the ALB is active. Scope B that starts during this window reads the provider list, sees the new ALB name, and treats it as a normal candidate. AWS will return `LoadBalancerNotFound` for the in-flight ALB during the few seconds before it shows up in the API; `resolve_balancer` interprets that error specifically as "0 rules" so the in-flight ALB wins least-loaded selection in scope B and no second autocreate fires. Scope B then waits on the same ALB via its own `wait_for_alb` step.
 
+A `LoadBalancerNotFound` counts as "0 rules" only while the ALB's dummy Ingress (`nullplatform-autocreate=true,alb_name=<name>`) exists in some namespace and is younger than `ALB_AUTOCREATE_TIMEOUT_SECONDS` + 60s. Otherwise the ALB is a leftover (a failed autocreate or a deleted ALB): it is skipped with a warning, so it cannot block autocreate. If the ingresses cannot be listed, the ALB is still treated as in-flight.
+
 ## Required permissions
 
 In addition to the permissions already required for capacity validation, the autocreate path needs:
@@ -47,7 +49,7 @@ In addition to the permissions already required for capacity validation, the aut
 
 - `elasticloadbalancing:AddTags` — for the audit tags `wait_for_alb` applies once the ALB is active. Failure here is non-fatal (logged as a warning, the scope creation proceeds).
 
-No new Kubernetes permissions are needed beyond those the agent already has for scope resources.
+**Kubernetes.** `list` on `ingresses` in all namespaces, to tell an in-flight ALB from a leftover one. Without it a leftover ALB keeps being picked.
 
 ## Operational notes
 
@@ -67,6 +69,7 @@ No new Kubernetes permissions are needed beyond those the agent already has for 
 | `gomplate` render of the dummy Ingress fails | Scope creation exits 1 with `❌ Failed to render ingress-dummy template`. |
 | ALB never reaches `active` within `ALB_AUTOCREATE_TIMEOUT_SECONDS` | Scope creation exits 1; check controller logs and AWS quota for ALBs in the region. |
 | AWS reports the ALB state as `failed` | Scope creation exits 1 immediately. |
+| The provider lists an ALB that does not exist in AWS and has no recent dummy Ingress | Skipped with `⚠️  ALB '<name>' is registered in the provider but does not exist in AWS and is not being provisioned`. To clean up, remove the name from `additional_public_names` / `additional_private_names` and delete the `nullplatform-autocreate-<name>` Ingress if present. |
 | `AddTags` call fails (no IAM permission) | Logged as `⚠️  Could not tag ALB '<name>' (audit only — provider registration already succeeded)`. The scope creation continues; the tags are documentation only. |
 
 ## What is out of scope
