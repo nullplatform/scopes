@@ -1,13 +1,13 @@
 # syntax=docker/dockerfile:1
 #
-# scheduled-task scope image — the scheduled_task scope. Leaner than containers:
-# its steps only reach for kubectl + gomplate (bash/jq/np ship in the base).
+# scheduled-task scope image — the scheduled_task scope. Leaner than containers,
+# but keeps its apk tooling: customer overrides on top of it call yq.
 FROM public.ecr.aws/nullplatform/scopes/worker-bridge:2.0.9
 
 # aws-cli: the k8s scope scripts this overlay runs on top of call `aws` (sts
 # assume-role first of all, then IAM and ECR); without it every action fails at
 # the assume_role step on AWS installs.
-RUN apk add --no-cache aws-cli gomplate "sqlite-libs>=3.54.1-r0"
+RUN apk add --no-cache aws-cli gomplate yq "sqlite-libs>=3.54.1-r0"
 
 ARG TARGETARCH
 ARG KUBECTL_VERSION=1.37.4
