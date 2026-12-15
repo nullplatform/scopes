@@ -133,3 +133,44 @@ mock_np() {
   assert_contains "$output" "--build-context"
   assert_contains "$output" "--include-secrets"
 }
+
+@test "scope entrypoint: a SERVICE_PATH with spaces is passed as one argument" {
+  np() {
+    [[ "$*" == *"--help"* ]] && return 0
+    printf '%s\n' "$@" > "$BATS_TEST_TMPDIR/np.args"
+  }
+  export -f np
+  local service_path="$BATS_TEST_TMPDIR/my services"
+  mkdir -p "$service_path/scope/workflows"
+  touch "$service_path/scope/workflows/create.yaml"
+  export SERVICE_PATH="$service_path"
+  export SERVICE_ACTION="create-scope"
+  export SERVICE_ACTION_TYPE="create"
+
+  run bash "$BATS_TEST_DIRNAME/../entrypoint"
+
+  [ "$status" -eq 0 ]
+  grep -qxF -- "$service_path/scope/workflows/create.yaml" "$BATS_TEST_TMPDIR/np.args"
+}
+
+@test "scope entrypoint: rejects a custom action slug that is not a plain name" {
+  mock_np
+  export SERVICE_ACTION="create scope"
+  export SERVICE_ACTION_TYPE="custom"
+
+  run bash "$BATS_TEST_DIRNAME/../entrypoint"
+
+  [ "$status" -eq 1 ]
+  assert_contains "$output" "❌ Invalid scope action: 'create scope'"
+}
+
+@test "scope entrypoint: rejects a custom action slug with a path" {
+  mock_np
+  export SERVICE_ACTION="workflows/create"
+  export SERVICE_ACTION_TYPE="custom"
+
+  run bash "$BATS_TEST_DIRNAME/../entrypoint"
+
+  [ "$status" -eq 1 ]
+  assert_contains "$output" "❌ Invalid scope action: 'workflows/create'"
+}

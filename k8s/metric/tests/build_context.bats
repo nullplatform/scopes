@@ -66,3 +66,60 @@ run_build_context() {
   assert_contains "$output" "could not check whether scope 2075362883 runs in this cluster"
   assert_contains "$output" "metric=http.rpm"
 }
+
+run_with_context() {
+  export CONTEXT="$1"
+  run bash -c 'source "$1"; printf "PROM_URL=%s\nMETRIC_NAME=%s\nGROUP_BY=%s\nSTART_TIME=%s\nPATH_IS_SET=%s\n" "$PROM_URL" "$METRIC_NAME" "$GROUP_BY" "$START_TIME" "${PATH:+yes}"' _ "$BUILD_CONTEXT"
+}
+
+@test "build_context: exports the metric arguments" {
+  run_with_context '{"arguments":{"scope_id":"7","metric":"http.rpm","group_by":["scope_id","instance_id"],"start_time":"2026-11-28T00:00:00Z"}}'
+
+  [ "$status" -eq 0 ]
+  assert_contains "$output" "METRIC_NAME=http.rpm"
+  assert_contains "$output" "GROUP_BY=scope_id,instance_id"
+  assert_contains "$output" "START_TIME=2026-11-28T00:00:00Z"
+}
+
+@test "build_context: only the metric parameters are taken from the arguments" {
+  run_with_context '{"arguments":{"metric":"http.rpm","prom_url":"http://other.example.com","path":""}}'
+
+  [ "$status" -eq 0 ]
+  assert_contains "$output" "PROM_URL=http://prometheus.example.com"
+  assert_contains "$output" "PATH_IS_SET=yes"
+}
+
+@test "build_context: rejects a metric name with characters outside the allowed set" {
+  run_with_context '{"arguments":{"metric":"http rpm"}}'
+
+  [ "$status" -eq 1 ]
+  assert_contains "$output" "Invalid metric argument METRIC: 'http rpm'"
+}
+
+@test "build_context: rejects a period that is not a number" {
+  run_with_context '{"arguments":{"metric":"http.rpm","period":"five"}}'
+
+  [ "$status" -eq 1 ]
+  assert_contains "$output" "Invalid metric argument PERIOD: 'five'"
+}
+
+@test "build_context: rejects a time range that is not an amount of time" {
+  run_with_context '{"arguments":{"metric":"http.rpm","time_range":"an hour"}}'
+
+  [ "$status" -eq 1 ]
+  assert_contains "$output" "Invalid metric argument TIME_RANGE: 'an hour'"
+}
+
+@test "build_context: rejects an id that is not a plain identifier" {
+  run_with_context '{"arguments":{"metric":"http.rpm","application_id":"26611171,26611172"}}'
+
+  [ "$status" -eq 1 ]
+  assert_contains "$output" "Invalid metric argument APPLICATION_ID"
+}
+
+@test "build_context: accepts the formats the metric scripts expect" {
+  run_with_context '{"arguments":{"metric":"system.cpu_usage_percentage","period":"60","interval":"5m","time_range":"1h","start_time":"2026-11-28T00:00:00.000Z","end_time":"2026-11-28T01:00:00Z","application_id":"26611171","scope_id":"2075362883","deployment_id":"null","group_by":["scope_id","instance_id"]}}'
+
+  [ "$status" -eq 0 ]
+  assert_contains "$output" "METRIC_NAME=system.cpu_usage_percentage"
+}
