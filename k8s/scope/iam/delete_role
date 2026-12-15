@@ -2,6 +2,7 @@
 
 set -euo pipefail
 
+IAM_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 IAM=${IAM-"{}"}
 
@@ -15,6 +16,34 @@ fi
 if [[ "$(echo "$IAM" | jq -r '.MODE // "irsa"')" == "gke" ]]; then
   log debug "📋 IAM mode is gke, skipping role deletion"
   return
+fi
+
+# azure: the managed identity goes with the service account. The build service
+# account step deleted the service account only if no other scope of the
+# application in the environment is left; while it exists, keep the identity.
+if [[ "$(echo "$IAM" | jq -r '.MODE // "irsa"')" == "azure" ]]; then
+  source "$IAM_SCRIPT_DIR/../../utils/resolve_iam_role_name"
+  source "$IAM_SCRIPT_DIR/azure_managed_identity"
+
+  NAMESPACE=$(echo "$CONTEXT" | jq -r .k8s_namespace)
+  if ! resolve_iam_role_name "" "$SCOPE_ID" "$NAMESPACE" azure "$(echo "$IAM" | jq -r '.DIMENSION // "environment"')" >/dev/null 2>&1; then
+    log warn "⚠️  IAM mode is azure and the scope cannot name a service account: no managed identity to delete"
+    return 0
+  fi
+  AZURE_MI_NAME="$IAM_ROLE_NAME"
+
+  SERVICE_ACCOUNT_LEFT=$(kubectl get serviceaccount "$AZURE_MI_NAME" -n "$NAMESPACE" --ignore-not-found -o name 2>&1) || {
+    log warn "⚠️  Keeping managed identity '$AZURE_MI_NAME': could not look up service account '$NAMESPACE/$AZURE_MI_NAME'${SERVICE_ACCOUNT_LEFT:+: $SERVICE_ACCOUNT_LEFT}"
+    return 0
+  }
+  if [[ -n "$SERVICE_ACCOUNT_LEFT" ]]; then
+    log debug "📋 Keeping managed identity '$AZURE_MI_NAME': service account '$NAMESPACE/$AZURE_MI_NAME' is still in use"
+    return 0
+  fi
+
+  azure_mi_settings warn || return 0
+  azure_mi_delete "$AZURE_MI_NAME" "$NAMESPACE" "$(echo "$CONTEXT" | jq -r .application.id)" "$IAM_GKE_ENVIRONMENT"
+  return 0
 fi
 
 log debug "🔍 Looking for IAM role: $SERVICE_ACCOUNT_NAME"
