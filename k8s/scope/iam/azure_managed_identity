@@ -1,0 +1,262 @@
+#!/bin/bash
+# IAM.MODE azure: the user-assigned managed identity behind the shared service
+# account np-<application id>-<environment>, and the federated credential that
+# lets that service account sign in as it (AKS workload identity).
+#
+# The managed identity has the service account's name and lives in
+# IAM.AZURE.RESOURCE_GROUP of IAM.AZURE.SUBSCRIPTION_ID. It carries the
+# application_id and environment tags, and one with that name is reused only
+# if both match. Each cluster that runs the application in the environment adds
+# its own federated credential, named after its OIDC issuer and the subject, so
+# several clusters never overwrite each other's credential.
+#
+# Sourceable. Requires: curl, jq, log, and the workflow's Azure identity.
+
+_AZURE_MI_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
+source "$_AZURE_MI_DIR/../../utils/azure_arm"
+
+AZURE_MI_API_VERSION="2023-01-31"
+AZURE_MI_RESOURCE_GROUP_API_VERSION="2021-04-01"
+AZURE_MI_AUDIENCE="api://AzureADTokenExchange"
+# Azure refuses concurrent writes of federated credentials under one identity
+# (HTTP 409), which two scopes of an application created at once can cause.
+AZURE_MI_CONFLICT_RETRIES="${AZURE_MI_CONFLICT_RETRIES:-5}"
+AZURE_MI_CONFLICT_DELAY="${AZURE_MI_CONFLICT_DELAY:-5}"
+
+_azure_mi_fail() {
+  local level="$1" message="$2"
+  shift 2
+  log "$level" "   ❌ $message"
+  log "$level" ""
+  log "$level" "🔧 How to fix:"
+  local hint
+  for hint in "$@"; do
+    log "$level" "   • $hint"
+  done
+  log "$level" ""
+}
+
+# azure_mi_settings
+# Reads IAM.AZURE into AZURE_MI_SUBSCRIPTION_ID, AZURE_MI_RESOURCE_GROUP,
+# AZURE_MI_LOCATION (may be empty: the resource group's) and AZURE_MI_ISSUER.
+# The issuer defaults to the one of the workflow's own workload identity token,
+# which is the cluster's OIDC issuer.
+azure_mi_settings() {
+  local level="${1:-error}" iam="${IAM:-}"
+  [[ -n "$iam" ]] || iam='{}'
+
+  AZURE_MI_SUBSCRIPTION_ID=$(echo "$iam" | jq -r '.AZURE.SUBSCRIPTION_ID // empty')
+  AZURE_MI_RESOURCE_GROUP=$(echo "$iam" | jq -r '.AZURE.RESOURCE_GROUP // empty')
+  AZURE_MI_LOCATION=$(echo "$iam" | jq -r '.AZURE.LOCATION // empty')
+  AZURE_MI_ISSUER=$(echo "$iam" | jq -r '.AZURE.OIDC_ISSUER // empty')
+
+  if [[ -z "$AZURE_MI_SUBSCRIPTION_ID" || -z "$AZURE_MI_RESOURCE_GROUP" ]]; then
+    _azure_mi_fail "$level" "IAM.MODE azure needs IAM.AZURE.SUBSCRIPTION_ID and IAM.AZURE.RESOURCE_GROUP" \
+      "Set them to the subscription and resource group where the managed identities of the applications go"
+    return 1
+  fi
+
+  if [[ -z "$AZURE_MI_ISSUER" ]]; then
+    AZURE_MI_ISSUER=$(azure_token_claim "${AZURE_FEDERATED_TOKEN_FILE:-}" iss)
+  fi
+  if [[ -z "$AZURE_MI_ISSUER" ]]; then
+    _azure_mi_fail "$level" "Could not tell the cluster's OIDC issuer: the agent has no workload identity token" \
+      "Set IAM.AZURE.OIDC_ISSUER: az aks show -n <cluster> -g <resource group> --query oidcIssuerProfile.issuerUrl" \
+      "Or run the agent with workload identity (azure_workload_identity = true on the nullplatform agent module)"
+    return 1
+  fi
+}
+
+azure_mi_path() {
+  printf '/subscriptions/%s/resourceGroups/%s/providers/Microsoft.ManagedIdentity/userAssignedIdentities/%s' \
+    "$AZURE_MI_SUBSCRIPTION_ID" "$AZURE_MI_RESOURCE_GROUP" "$1"
+}
+
+# azure_mi_credential_name <issuer> <subject>
+# A federated credential name that is stable for the cluster and service
+# account, and different for another cluster: np-<24 hex of sha256>.
+azure_mi_credential_name() {
+  local hash
+  if command -v sha256sum >/dev/null 2>&1; then
+    hash=$(printf '%s\n%s' "$1" "$2" | sha256sum | cut -d' ' -f1)
+  else
+    hash=$(printf '%s\n%s' "$1" "$2" | shasum -a 256 | cut -d' ' -f1)
+  fi
+  printf 'np-%s' "${hash:0:24}"
+}
+
+_azure_mi_call_failed() {
+  local level="$1" what="$2"
+  _azure_mi_fail "$level" "Failed to $what: ${AZURE_ARM_ERROR:-$(azure_arm_error_message)}" \
+    "Grant the agent's identity Managed Identity Contributor on resource group '$AZURE_MI_RESOURCE_GROUP'" \
+    "Check that the agent can reach management.azure.com and that IAM.AZURE points to an existing resource group"
+}
+
+# _azure_mi_owned_by <identity json> <application id> <environment>
+_azure_mi_owned_by() {
+  local tags
+  tags=$(printf '%s' "$1" | jq -r '[.tags.application_id // "", .tags.environment // ""] | join(" ")')
+  [[ "$tags" == "$2 $3" ]]
+}
+
+# azure_mi_ensure <name> <application id> <environment> <tags json>
+# Creates the managed identity, or reuses the one of the same application and
+# environment. Sets AZURE_MI_CLIENT_ID and AZURE_MI_PRINCIPAL_ID.
+azure_mi_ensure() {
+  local name="$1" application_id="$2" environment="$3" tags="$4" path location body
+
+  path="$(azure_mi_path "$name")?api-version=$AZURE_MI_API_VERSION"
+  log debug "🔍 Looking for managed identity '$name' in resource group '$AZURE_MI_RESOURCE_GROUP'"
+  azure_arm_call GET "$path" || { _azure_mi_call_failed error "look up managed identity '$name'"; return 1; }
+
+  case "$AZURE_ARM_STATUS" in
+    200)
+      if ! _azure_mi_owned_by "$AZURE_ARM_BODY" "$application_id" "$environment"; then
+        _azure_mi_fail error "Managed identity '$name' already exists with application_id/environment tags that are not '$application_id $environment'" \
+          "It was created outside nullplatform or for another application or environment" \
+          "Delete or retag it only if it is not in use, then retry"
+        return 1
+      fi
+      log debug "📋 Managed identity '$name' belongs to application $application_id in environment '$environment'"
+      ;;
+    404)
+      location="$AZURE_MI_LOCATION"
+      if [[ -z "$location" ]]; then
+        azure_arm_call GET "/subscriptions/$AZURE_MI_SUBSCRIPTION_ID/resourcegroups/$AZURE_MI_RESOURCE_GROUP?api-version=$AZURE_MI_RESOURCE_GROUP_API_VERSION" ||
+          { _azure_mi_call_failed error "read resource group '$AZURE_MI_RESOURCE_GROUP'"; return 1; }
+        if [[ "$AZURE_ARM_STATUS" != "200" ]]; then
+          _azure_mi_call_failed error "read resource group '$AZURE_MI_RESOURCE_GROUP'"
+          return 1
+        fi
+        location=$(printf '%s' "$AZURE_ARM_BODY" | jq -r '.location // empty')
+      fi
+
+      body=$(jq -cn --arg location "$location" --argjson tags "$tags" '{location: $location, tags: $tags}')
+      log debug "📝 Creating managed identity '$name' in '$location'"
+      azure_arm_call PUT "$path" "$body" || { _azure_mi_call_failed error "create managed identity '$name'"; return 1; }
+      if [[ "$AZURE_ARM_STATUS" != "200" && "$AZURE_ARM_STATUS" != "201" ]]; then
+        _azure_mi_call_failed error "create managed identity '$name'"
+        return 1
+      fi
+      log info "   ✅ Managed identity '$name' created"
+      ;;
+    *)
+      _azure_mi_call_failed error "look up managed identity '$name'"
+      return 1
+      ;;
+  esac
+
+  AZURE_MI_CLIENT_ID=$(printf '%s' "$AZURE_ARM_BODY" | jq -r '.properties.clientId // empty')
+  # shellcheck disable=SC2034  # for the callers: services grant roles to it
+  AZURE_MI_PRINCIPAL_ID=$(printf '%s' "$AZURE_ARM_BODY" | jq -r '.properties.principalId // empty')
+  if [[ -z "$AZURE_MI_CLIENT_ID" ]]; then
+    _azure_mi_fail error "Managed identity '$name' has no client id" \
+      "Check it: az identity show -g $AZURE_MI_RESOURCE_GROUP -n $name"
+    return 1
+  fi
+}
+
+# azure_mi_ensure_credential <name> <namespace>
+# Lets the service account <namespace>/<name> of this cluster sign in as the
+# managed identity <name>.
+azure_mi_ensure_credential() {
+  local name="$1" namespace="$2" subject credential path body attempt=1
+
+  subject="system:serviceaccount:$namespace:$name"
+  credential=$(azure_mi_credential_name "$AZURE_MI_ISSUER" "$subject")
+  path="$(azure_mi_path "$name")/federatedIdentityCredentials/$credential?api-version=$AZURE_MI_API_VERSION"
+  body=$(jq -cn --arg issuer "$AZURE_MI_ISSUER" --arg subject "$subject" --arg audience "$AZURE_MI_AUDIENCE" \
+    '{properties: {issuer: $issuer, subject: $subject, audiences: [$audience]}}')
+
+  log debug "📝 Trusting $subject from $AZURE_MI_ISSUER (federated credential '$credential')"
+  while :; do
+    azure_arm_call PUT "$path" "$body" || { _azure_mi_call_failed error "create federated credential '$credential' on '$name'"; return 1; }
+    if [[ "$AZURE_ARM_STATUS" == "409" && "$attempt" -lt "$AZURE_MI_CONFLICT_RETRIES" ]]; then
+      log debug "📋 Another write of a federated credential on '$name' is in progress, retrying in ${AZURE_MI_CONFLICT_DELAY}s"
+      sleep "$AZURE_MI_CONFLICT_DELAY"
+      attempt=$((attempt + 1))
+      continue
+    fi
+    break
+  done
+  if [[ "$AZURE_ARM_STATUS" != "200" && "$AZURE_ARM_STATUS" != "201" ]]; then
+    _azure_mi_call_failed error "create federated credential '$credential' on '$name'"
+    return 1
+  fi
+  log info "   ✅ Managed identity '$name' trusts service account '$namespace/$name'"
+}
+
+# azure_mi_client_id <name>
+# Sets AZURE_MI_CLIENT_ID. Returns 2 when the identity does not exist.
+azure_mi_client_id() {
+  local name="$1"
+
+  azure_arm_call GET "$(azure_mi_path "$name")?api-version=$AZURE_MI_API_VERSION" ||
+    { _azure_mi_call_failed error "look up managed identity '$name'"; return 1; }
+  if [[ "$AZURE_ARM_STATUS" == "404" ]]; then
+    _azure_mi_fail error "Managed identity '$name' does not exist" \
+      "The scope's create role step creates it: check its log, or recreate the scope"
+    return 2
+  fi
+  if [[ "$AZURE_ARM_STATUS" != "200" ]]; then
+    _azure_mi_call_failed error "look up managed identity '$name'"
+    return 1
+  fi
+  AZURE_MI_CLIENT_ID=$(printf '%s' "$AZURE_ARM_BODY" | jq -r '.properties.clientId // empty')
+}
+
+# azure_mi_delete <name> <namespace> <application id> <environment>
+# Removes this cluster's federated credential, then the managed identity once
+# no credential is left. Never fails: what cannot be deleted is kept with a
+# warning, as the service account is.
+azure_mi_delete() {
+  local name="$1" namespace="$2" application_id="$3" environment="$4" path credential remaining
+
+  path="$(azure_mi_path "$name")"
+  azure_arm_call GET "$path?api-version=$AZURE_MI_API_VERSION" ||
+    { _azure_mi_call_failed warn "look up managed identity '$name', keeping it"; return 0; }
+  case "$AZURE_ARM_STATUS" in
+    404)
+      log debug "📋 Managed identity '$name' does not exist, nothing to delete"
+      return 0
+      ;;
+    200) ;;
+    *)
+      _azure_mi_call_failed warn "look up managed identity '$name', keeping it"
+      return 0
+      ;;
+  esac
+  if ! _azure_mi_owned_by "$AZURE_ARM_BODY" "$application_id" "$environment"; then
+    log warn "⚠️  Keeping managed identity '$name': its application_id/environment tags are not '$application_id $environment'"
+    return 0
+  fi
+
+  credential=$(azure_mi_credential_name "$AZURE_MI_ISSUER" "system:serviceaccount:$namespace:$name")
+  azure_arm_call DELETE "$path/federatedIdentityCredentials/$credential?api-version=$AZURE_MI_API_VERSION" ||
+    { _azure_mi_call_failed warn "delete federated credential '$credential' of '$name', keeping the identity"; return 0; }
+  if [[ "$AZURE_ARM_STATUS" != "200" && "$AZURE_ARM_STATUS" != "204" && "$AZURE_ARM_STATUS" != "404" ]]; then
+    _azure_mi_call_failed warn "delete federated credential '$credential' of '$name', keeping the identity"
+    return 0
+  fi
+  log debug "📋 Deleted federated credential '$credential' of '$name'"
+
+  azure_arm_call GET "$path/federatedIdentityCredentials?api-version=$AZURE_MI_API_VERSION" ||
+    { _azure_mi_call_failed warn "list the federated credentials of '$name', keeping the identity"; return 0; }
+  if [[ "$AZURE_ARM_STATUS" != "200" ]]; then
+    _azure_mi_call_failed warn "list the federated credentials of '$name', keeping the identity"
+    return 0
+  fi
+  remaining=$(printf '%s' "$AZURE_ARM_BODY" | jq '.value | length')
+  if [[ "$remaining" != "0" ]]; then
+    log debug "📋 Keeping managed identity '$name': $remaining federated credential(s) of other clusters still use it"
+    return 0
+  fi
+
+  azure_arm_call DELETE "$path?api-version=$AZURE_MI_API_VERSION" ||
+    { _azure_mi_call_failed warn "delete managed identity '$name'"; return 0; }
+  if [[ "$AZURE_ARM_STATUS" != "200" && "$AZURE_ARM_STATUS" != "204" && "$AZURE_ARM_STATUS" != "404" ]]; then
+    _azure_mi_call_failed warn "delete managed identity '$name'"
+    return 0
+  fi
+  log info "   ✅ Managed identity '$name' deleted"
+}

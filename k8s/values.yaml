@@ -77,6 +77,18 @@ configuration:
 #    # lists the scopes with np; if that fails it is kept). Grant it GCP roles through
 #    # principal://iam.googleapis.com/projects/<number>/locations/global/workloadIdentityPools/<project>.svc.id.goog/subject/ns/<namespace>/sa/<service account>.
 #    # PREFIX, ROLE, PATH and TAGS are ignored in gke mode.
+#    # azure (AKS workload identity) builds the same shared service account as gke and
+#    # gives it an Azure identity: a user-assigned managed identity with the service
+#    # account's name in AZURE.RESOURCE_GROUP, trusting it through a federated credential
+#    # of this cluster. The service account is annotated with the identity's client id
+#    # and the pods are labelled azure.workload.identity/use. Services grant Azure roles
+#    # to the managed identity. The agent needs Managed Identity Contributor on the
+#    # resource group. PREFIX, ROLE, PATH and TAGS are ignored in azure mode.
+#    AZURE:
+#      SUBSCRIPTION_ID: <subscription id>
+#      RESOURCE_GROUP: <resource group of the managed identities>
+#      LOCATION: eastus          # optional, defaults to the resource group's location
+#      OIDC_ISSUER: https://...  # optional, defaults to the issuer of the agent's own token
 #    DIMENSION: environment
 #    # gke only: the scope dimension whose value names the service account (default
 #    # environment). It must match the identity_dimension of the services that grant
