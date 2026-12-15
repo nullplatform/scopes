@@ -282,3 +282,21 @@ _grace_seconds() {
   echo "$app" | grep -qE '^ *- containerPort: 9090$'
   ! echo "$output" | grep -qE '^ *- name: grpc-'
 }
+
+@test "render aks: sólo con IAM.MODE aks los pods llevan el label de workload identity" {
+  local ctx="$BATS_TEST_TMPDIR/ctx.json"
+
+  _context nginx | jq '. + {iam_mode: "aks", service_account_name: "np-42-production"}' > "$ctx"
+  run gomplate -c .="$ctx" -f "$DEPLOYMENT"
+  [ "$status" -eq 0 ]
+  [ "$(echo "$output" | yq -r 'select(.kind == "Deployment") | .spec.template.metadata.labels["azure.workload.identity/use"]')" = "true" ]
+  [ "$(echo "$output" | yq -r 'select(.kind == "Deployment") | .metadata.labels["azure.workload.identity/use"]')" = "null" ]
+  [ "$(echo "$output" | yq -r 'select(.kind == "Deployment") | .spec.template.spec.serviceAccountName')" = "np-42-production" ]
+
+  for mode in gke irsa ""; do
+    _context nginx | jq --arg m "$mode" '. + {iam_mode: $m}' > "$ctx"
+    run gomplate -c .="$ctx" -f "$DEPLOYMENT"
+    [ "$status" -eq 0 ]
+    ! echo "$output" | grep -q "azure.workload.identity/use"
+  done
+}

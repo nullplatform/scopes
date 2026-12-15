@@ -265,3 +265,23 @@ _assert_names() {
   local deploy_file="$OUTPUT_DIR/deployment-scope-123-deploy-456.yaml"
   assert_contains "$(cat "$deploy_file")" "activeDeadlineSeconds: 120"
 }
+
+@test "build_deployment: IAM.MODE aks labels the pods of the Job and of the CronJob for workload identity" {
+  unset -f gomplate
+  local deploy_file="$OUTPUT_DIR/deployment-scope-123-deploy-456.yaml"
+
+  export CONTEXT="$(_render_context | jq '. + {iam_mode: "aks"}')"
+  run bash "$BATS_TEST_DIRNAME/../build_deployment"
+  [ "$status" -eq 0 ]
+  [ "$(yq -r '.spec.jobTemplate.spec.template.metadata.labels["azure.workload.identity/use"]' "$deploy_file")" = "true" ]
+
+  export CONTEXT="$(_render_context | jq '. + {iam_mode: "aks"} | .scope.capabilities.cron = "run-once"')"
+  run bash "$BATS_TEST_DIRNAME/../build_deployment"
+  [ "$status" -eq 0 ]
+  [ "$(yq -r '.spec.template.metadata.labels["azure.workload.identity/use"]' "$deploy_file")" = "true" ]
+
+  export CONTEXT="$(_render_context)"
+  run bash "$BATS_TEST_DIRNAME/../build_deployment"
+  [ "$status" -eq 0 ]
+  ! grep -q "azure.workload.identity/use" "$deploy_file"
+}

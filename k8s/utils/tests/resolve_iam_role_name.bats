@@ -244,3 +244,20 @@ teardown() {
   assert_contains "$output" "❌ Could not name the service account of scope 123456: IAM.MODE gke needs the scope's 'env' dimension"
   assert_contains "$output" "The scope has no 'env' dimension (IAM.DIMENSION)"
 }
+
+@test "resolve_iam_role_name: aks names the service account like gke, after the application id and environment" {
+  resolve_iam_role_name "nullplatform-scopes" "123456" "payments" "aks"
+
+  assert_equal "$IAM_ROLE_NAME" "np-42-production"
+  assert_equal "$IAM_GKE_ENVIRONMENT" "production"
+  assert_empty "$(cat "$KUBECTL_LOG")"
+}
+
+@test "resolve_iam_role_name: aks names its own mode when the scope has no environment dimension" {
+  export CONTEXT=$(echo "$CONTEXT" | jq 'del(.scope.dimensions)')
+
+  run resolve_iam_role_name "" "123456" "payments" "aks"
+
+  assert_equal "$status" "1"
+  assert_contains "$output" "IAM.MODE aks needs the scope's 'environment' dimension"
+}

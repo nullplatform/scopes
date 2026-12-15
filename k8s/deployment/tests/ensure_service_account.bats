@@ -131,3 +131,33 @@ teardown() {
   assert_equal "$status" "0"
   assert_equal "$(cat "$KUBECTL_LOG")" "ingress-555-8.yaml"
 }
+
+@test "ensure_service_account: aks mode federates the managed identity and builds np-<app>-<env> with its client id" {
+  export IAM='{"ENABLED":true,"MODE":"aks","AKS":{"RESOURCE_GROUP":"apps-rg","OIDC_ISSUER":"https://oidc.example/cluster-1/"}}'
+  source "$PROJECT_ROOT/k8s/utils/tests/azure_arm_mock"
+  azure_arm_mock_setup
+  export MOCK_IDENTITY_TAGS='{"application_id":"123","environment":"staging"}'
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "0"
+  [ -f "$APPLIED" ]
+  assert_equal "$(jq -r .service_account_name "$APPLIED")" "np-123-staging"
+  assert_equal "$(jq -r .iam_mode "$APPLIED")" "aks"
+  assert_equal "$(jq -r .azure_client_id "$APPLIED")" "app-client-id"
+  assert_contains "$(grep "^PUT " "$ARM_LOG")" '"subject":"system:serviceaccount:nullplatform:np-123-staging"'
+}
+
+@test "ensure_service_account: aks mode stops the deployment when the identity cannot be federated" {
+  export IAM='{"ENABLED":true,"MODE":"aks","AKS":{"RESOURCE_GROUP":"apps-rg","OIDC_ISSUER":"https://oidc.example/cluster-1/"}}'
+  source "$PROJECT_ROOT/k8s/utils/tests/azure_arm_mock"
+  azure_arm_mock_setup
+  export MOCK_IDENTITY_TAGS='{"application_id":"123","environment":"staging"}'
+  export MOCK_FIC_STATUS=403
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "1"
+  assert_contains "$output" "❌ Failed to federate the managed identity 'np-123-staging'"
+  [ ! -f "$APPLIED" ]
+}

@@ -546,7 +546,7 @@ recording_aws() {
   assert_equal "$status" "1"
   assert_contains "$output" "❌ Invalid IAM mode ''"
   assert_contains "$output" "🔧 How to fix:"
-  assert_contains "$output" "• Set IAM.MODE to irsa, pod_identity or gke, or remove it to use irsa"
+  assert_contains "$output" "• Set IAM.MODE to irsa, pod_identity, gke or aks, or remove it to use irsa"
   assert_empty "$(cat "$AWS_LOG" 2>/dev/null)"
 }
 
@@ -726,5 +726,16 @@ recording_aws() {
 
   assert_equal "$status" "0"
   assert_contains "$output" "📋 IAM mode is gke, skipping role creation"
+  assert_empty "$(cat "$AWS_LOG" 2>/dev/null)"
+}
+
+@test "create_role: aks skips role creation without calling AWS" {
+  recording_aws
+  export IAM='{"ENABLED": "true", "MODE": "aks", "AKS": {"RESOURCE_GROUP": "apps-rg"}}'
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "📋 IAM mode is aks, skipping role creation: the service account step federates the application's managed identity"
   assert_empty "$(cat "$AWS_LOG" 2>/dev/null)"
 }

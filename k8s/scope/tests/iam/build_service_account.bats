@@ -572,3 +572,131 @@ gke_delete_setup() {
   assert_empty "$(cat "$NP_LOG" 2>/dev/null)"
   assert_equal "$(ls "$OUTPUT_DIR")" ""
 }
+
+# =============================================================================
+# IAM.MODE aks: the gke service account, federated with the application's
+# managed identity
+# =============================================================================
+aks_setup() {
+  export IAM='{"ENABLED":"true","MODE":"aks","AKS":{"RESOURCE_GROUP":"apps-rg","OIDC_ISSUER":"https://oidc.example/cluster-1/"}}'
+  export AWS_LOG="$OUTPUT_DIR/aws.log"
+  aws() { echo "$*" >> "$AWS_LOG"; return 1; }
+  kubectl() { return 0; }
+  export -f aws kubectl
+  source "$PROJECT_ROOT/k8s/utils/tests/azure_arm_mock"
+  azure_arm_mock_setup
+  render_real_template
+  CONTEXT=$(echo "$CONTEXT" | jq '.scope.dimensions = {"environment": "Production"}')
+}
+
+@test "build_service_account: aks federates the application's managed identity and annotates the service account with its client id" {
+  aks_setup
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "📋 IAM mode is aks, building service account 'np-42-production' without an IAM role"
+  assert_contains "$output" "📋 Managed identity 'np-42-production' (client id app-client-id) trusts system:serviceaccount:test-ns:np-42-production from https://oidc.example/cluster-1/"
+  assert_empty "$(cat "$AWS_LOG" 2>/dev/null)"
+  rendered="$OUTPUT_DIR/service_account-$SCOPE_ID.yaml"
+  assert_equal "$(yq -r '.metadata.name' "$rendered")" "np-42-production"
+  assert_equal "$(yq -r '.metadata.annotations["azure.workload.identity/client-id"]' "$rendered")" "app-client-id"
+  assert_equal "$(yq -r '.metadata.labels.application_id' "$rendered")" "42"
+  assert_equal "$(yq -r '.metadata.labels.environment' "$rendered")" "production"
+  assert_equal "$(yq -r '.metadata.labels.scope_id' "$rendered")" "null"
+  assert_equal "$(grep -c "^GET .*/userAssignedIdentities/np-42-production?" "$ARM_LOG")" "1"
+  assert_equal "$(grep -c "^PUT .*/userAssignedIdentities/np-42-production/federatedIdentityCredentials/" "$ARM_LOG")" "1"
+  assert_contains "$(grep "^PUT " "$ARM_LOG")" '"subject":"system:serviceaccount:test-ns:np-42-production"'
+}
+
+@test "build_service_account: aks creates the managed identity when no scope or link made it yet" {
+  aks_setup
+  export MOCK_IDENTITY_STATUS=404
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "✅ Managed identity 'np-42-production' created in resource group 'apps-rg'"
+  assert_contains "$(grep "^PUT .*/userAssignedIdentities/np-42-production?" "$ARM_LOG")" '"application_id":"42","environment":"production","managed_by":"nullplatform"'
+}
+
+@test "build_service_account: aks fails before rendering when IAM.AKS.RESOURCE_GROUP is not set" {
+  aks_setup
+  export IAM='{"ENABLED":"true","MODE":"aks"}'
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "1"
+  assert_contains "$output" "❌ Failed to set up the managed identity 'np-42-production': IAM.AKS.RESOURCE_GROUP is not set"
+  assert_contains "$output" "• Set IAM.AKS.RESOURCE_GROUP to the resource group the Azure App Service scope and the linked services use for np-<application id>-<environment>"
+  assert_empty "$(cat "$ARM_LOG")"
+  [ ! -f "$OUTPUT_DIR/service_account-$SCOPE_ID.yaml" ]
+}
+
+@test "build_service_account: aks refuses a managed identity tagged for another application or environment" {
+  aks_setup
+  export MOCK_IDENTITY_TAGS='{"application_id":"7","environment":"production"}'
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "1"
+  assert_contains "$output" "❌ Failed to set up the managed identity 'np-42-production': identity 'np-42-production' in resource group 'apps-rg' has application_id/environment tags '7 production', not '42 production'"
+  if grep -q "^PUT " "$ARM_LOG"; then wrote="true"; else wrote="false"; fi
+  assert_equal "$wrote" "false"
+  [ ! -f "$OUTPUT_DIR/service_account-$SCOPE_ID.yaml" ]
+}
+
+@test "build_service_account: aks fails when the federated credential cannot be written" {
+  aks_setup
+  export MOCK_FIC_STATUS=403
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "1"
+  assert_contains "$output" "❌ Failed to federate the managed identity 'np-42-production': could not federate identity 'np-42-production' with service account 'test-ns/np-42-production' (HTTP 403): credential refused"
+  assert_contains "$output" "• Grant the identity the workflow runs as Managed Identity Contributor on resource group 'apps-rg'"
+  [ ! -f "$OUTPUT_DIR/service_account-$SCOPE_ID.yaml" ]
+}
+
+aks_delete_setup() {
+  gke_delete_setup
+  export IAM='{"ENABLED":"true","MODE":"aks","AKS":{"RESOURCE_GROUP":"apps-rg","OIDC_ISSUER":"https://oidc.example/cluster-1/"}}'
+  source "$PROJECT_ROOT/k8s/utils/tests/azure_arm_mock"
+  azure_arm_mock_setup
+}
+
+@test "build_service_account: aks on delete of the last scope releases the identity and makes no Azure call itself" {
+  aks_delete_setup
+  export MOCK_SCOPES='{"results":[{"id":123,"status":"deleting","dimensions":{"environment":"production"}}]}'
+
+  run bash -c 'source "$SCRIPT"; echo "release=$IAM_AKS_RELEASE_IDENTITY"'
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "📋 No other scope of application 42 in 'production' is left, deleting service account 'np-42-production'"
+  assert_contains "$output" "release=true"
+  assert_empty "$(cat "$ARM_LOG")"
+  rendered="$OUTPUT_DIR/service_account-$SCOPE_ID.yaml"
+  assert_equal "$(yq -r '.metadata.name' "$rendered")" "np-42-production"
+  assert_equal "$(yq -r '.metadata.annotations' "$rendered")" "null"
+}
+
+@test "build_service_account: aks on delete keeps the identity while another scope, a foreign service account or a failed lookup keeps the service account" {
+  aks_delete_setup
+  export MOCK_SCOPES='{"results":[{"id":456,"status":"active","dimensions":{"environment":"production"}}]}'
+  run bash -c 'source "$SCRIPT"; echo "release=$IAM_AKS_RELEASE_IDENTITY"'
+  assert_equal "$status" "0"
+  assert_contains "$output" "release=false"
+
+  export MOCK_SCOPES='{"results":[]}'
+  export MOCK_SA_LABELS='{"application_id":"7","environment":"production"}'
+  run bash -c 'source "$SCRIPT"; echo "release=$IAM_AKS_RELEASE_IDENTITY"'
+  assert_equal "$status" "0"
+  assert_contains "$output" "release=false"
+
+  kubectl() { echo "forbidden" >&2; return 1; }
+  export -f kubectl
+  run bash -c 'source "$SCRIPT"; echo "release=$IAM_AKS_RELEASE_IDENTITY"'
+  assert_equal "$status" "0"
+  assert_contains "$output" "release=false"
+  assert_empty "$(cat "$ARM_LOG")"
+}
