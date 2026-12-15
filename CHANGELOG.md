@@ -8,8 +8,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 - Add a per-scope Kubernetes ServiceAccount without IAM: `security.service_account_enabled` / `security.service_account_name` run the pods with a dedicated ServiceAccount created and owned by the scope (an existing unlabeled one is used as-is; one owned by another scope fails the workflow). It is mutually exclusive with IAM (the `IAM` env var or `security.iam_enabled`): enabling both fails scope create/update and deployments, while other actions warn and keep the IAM ServiceAccount
 - Add `${np.*}` placeholders such as `${np.application_slug}` or `${np.dimension.environment}` in `object_modifiers` and the ServiceAccount name. An unresolved placeholder fails only scope create/update and deployment initial/blue-green; other actions drop the affected entries with a warning. Non-string values under `annotations`, `labels` and `nodeselector` follow the same rule, and the nested copy the API stores for dotted keys is dropped
+- Fix: deleting a k8s scope removes its Route53 record when it points to another load balancer, such as one replaced when the cluster was recreated. The delete used to fail reporting missing Route53 permissions. Route53 errors now show the AWS message
+
+## [1.23.0] - 2026-12-15
+- k8s scopes can run under a Kubernetes service account for GKE Workload Identity with `IAM.MODE: gke`: no AWS calls, no IAM role and no EKS annotation. The service account is shared by the scopes of an application in an environment and named `np-<application id>-<environment>`, where the environment is the lowercased value of the scope dimension in `IAM.DIMENSION` (default `environment`, which must match the service's `identity_dimension`). A value that is not a DNS-1123 label, or a name over 63 characters, fails. A service can grant GCP roles to the service account's Workload Identity principal when it is linked, before the scope exists. Deleting the last scope of the application with that dimension value deletes the service account; if the scopes cannot be listed, or a listed scope has no dimensions, it is kept with a warning. A deployment creates the service account when it is missing and fails if it cannot apply it; deleting or rolling back a deployment never deletes it. `k8s_modifiers` labels named `application_id` or `environment` are left out of it
+- Fix: the scheduled-task image ships yq, like the containers image. Override steps that call it failed with `yq: command not found`
+- Fix: a k8s scope creation with ALB autocreate on provisions a new ALB when the provider lists an ALB that does not exist in AWS.
+- Fix: ALB autocreate runs only on k8s scope creation. Scope deletion and deployments could register an ALB name in the provider that nothing created
+
+## [1.22.6] - 2026-12-10
+- Fix: k8s and scheduled task scope logs pass their arguments to kube-logger as given, without a second round of shell parsing. A filter containing `$` or `"` used to reach it altered
+- Fix: restart, pause/resume autoscaling, set instances, kill instance and diagnose of a k8s scope fall back to the namespace the deployment is configured with, the scope-configurations provider and `NAMESPACE_OVERRIDE` included, when the scope's objects cannot be found or listed. They used to fall back to the container-orchestration provider or `K8S_NAMESPACE` only. Diagnose also looks the scope up by its id when the context does not carry it
+- Fix: a k8s scope placed in a namespace one configuration source names keeps being found there when another source names a different namespace, for deployments and day-2 actions alike. Only the namespace of the source that takes precedence used to count, so a scope in a namespace without the `nullplatform=true` label failed with `NamespaceNotManaged`
+- k8s and scheduled task scopes can refuse log and metric reads for a scope this cluster does not run (`TELEMETRY_REQUIRE_SCOPE_IN_CLUSTER=true`, off by default), so organizations with several clusters get the answer of the cluster that runs it
+
+## [1.22.5] - 2026-12-09
+- Fix: run-once scheduled task scopes with the `qualified` or `custom` naming strategy start their Job and report its result. The Job referenced its Secrets by the `ids` names, so its pod never started (`CreateContainerConfigError`), and the deploy waited for a Job of that name until it timed out
+
+## [1.22.4] - 2026-12-09
+- Security patch: the containers and scheduled-task images run kubectl 1.37.4 and sqlite-libs 3.54.1, which clears their remaining known vulnerabilities
+
+## [1.22.3] - 2026-12-04
+- Security patch: the containers image no longer bundles OpenTofu and helm, which the scopes do not run, removing the vulnerabilities they carried
+
+## [1.22.2] - 2026-12-04
+- Security patch: the scope images run on worker-bridge 2.0.9 (np 2.13.1) with OpenTofu 1.13.11, kubectl 1.37.3, helm 3.22.1 and a rebuilt kube-logger, which clears known vulnerabilities in the images
+
+## [1.22.1] - 2026-12-03
+- k8s scopes with Route53 DNS keep the ALB of their existing ingress when they have no Route53 record
+- k8s scopes can stop reusing the ALB of their Route53 record with `ALB_ROUTE53_LOOKUP_ENABLED: false`
+- k8s scopes can create their IAM role under another IAM path with `IAM.PATH` (default `/nullplatform/custom-scopes/`)
+
+## [1.22.0] - 2026-11-27
+- k8s scopes can limit the visibility options of the create form with `VISIBILITY_OPTIONS` (default `public,internal`). With a single option, e.g. `template_env_vars = { VISIBILITY_OPTIONS = "internal" }` in `scope_definition`, the form hides the Visibility selector and new scopes get that option; the spec keeps accepting both values, so existing scopes stay valid. The render fails on an unknown value or on a `DEFAULT_VISIBILITY` it does not offer
+- k8s scopes can rename the visibility options of the create form with `VISIBILITY_PUBLIC_LABEL` (default "Internet") and `VISIBILITY_INTERNAL_LABEL` (default "Private"), e.g. `template_env_vars = { VISIBILITY_INTERNAL_LABEL = "Internal" }` in `scope_definition`. Only the text changes; scopes are still stored as `public` or `internal`
+
+## [1.21.0] - 2026-11-24
+- k8s scopes with `traffic_proxy: istio` deploy without the nginx traffic sidecar and take HTTP metrics from the Istio gateway (not available on ARO clusters).
+- Fix: k8s scopes with the WebSocket protocol run the configured traffic manager version (`traffic_manager.version`, `latest` by default) instead of the frozen `websocket2` build, which misses nginx security fixes. A version pinned below 1.8.0, the first one that proxies WebSocket connections, keeps `websocket2` and logs a warning
+- k8s deployments now warn when the traffic manager sidecar runs on the `latest` tag because no version is configured. `latest` stays the default; set `traffic_manager.version` in the container-orchestration provider to pin it
+- k8s scopes can give their pods an IAM role through EKS Pod Identity instead of IRSA with `IAM.MODE: pod_identity`
+- k8s scopes accept a pattern such as `{.account.slug}-{.namespace.slug}` in `IAM.PREFIX` and additional role tags in `IAM.TAGS`, rendered by the resource naming engine
 - k8s, azure, azure-aro and onprem scopes default to `internal` visibility (was `public`); set `template_env_vars = { DEFAULT_VISIBILITY = "public" }` in `scope_definition` to keep `public`
 - k8s, azure, azure-aro and onprem scopes label the `internal` visibility option "Private" instead of "Main Account". The stored value is still `internal`
+- Fix: k8s and scheduled task scopes no longer follow the `scope_id` label into any namespace. The scope's objects count only in a trusted namespace: the configured fixed one, the default `nullplatform`, or one labeled `nullplatform=true`
+- k8s and scheduled task actions fail when a scope's objects are in more than one trusted namespace, or only in untrusted ones; objects in an untrusted namespace are ignored when a trusted one has the scope's objects
+- Scopes running in a namespace created by hand, after changing `cluster.namespace` (`default` included) or reused by a pattern in 1.20.0, fail until it is labeled: `kubectl label namespace <name> nullplatform=true`
+- Fix: with a namespace pattern, a k8s or scheduled task action fails when the agent cannot list the scope's objects, instead of deploying the scope again in a newly rendered namespace
+- Fix: a namespace pattern (`cluster.namespace: "{.namespace.slug}"`) no longer renders `default`, `kube-*`, a gateway namespace (additional gateways included) or, when the agent runs in the cluster, the agent's namespace. It reuses an existing namespace only if it carries `nullplatform=true`, and does not adopt one created by someone else while the scope creates it
+- k8s diagnose runs even when the scope's namespace is refused, in the namespace of the scope's pods
+- k8s scopes log a warning when no `networking.domain_name` (or `networking.private_domain_name` for private scopes) is configured in scope-configurations or cloud-providers and they fall back to the default `nullapps.io` domain
+- Fix: the on-premise containers scope spec is up to date with the k8s one again. It had stopped following it in May: scopes created from it now get `main_http_port`, the `HTTP` type (and default) of `additional_ports`, and `cpu_millicores_limit` / `ram_memory_limit`, with the form labels that came with them. Existing on-premise scopes stay valid: the three fields have defaults
 
 ## [1.20.0] - 2026-11-04
 - k8s and scheduled task scopes can run each nullplatform namespace in its own Kubernetes namespace: `cluster.namespace` (or `K8S_NAMESPACE`) accepts a pattern rendered by the resource naming engine, e.g. `{.namespace.slug}`, `{.account.slug}-{.namespace.slug}` or `{.namespace.slug}-{.scope.dimensions.environment}`. The namespace is created on first use. It reads the setting from the provider, so it works with orchestrated workers, where `NAMESPACE_OVERRIDE` from the channel does not arrive

@@ -16,7 +16,7 @@ step_index() {
 }
 
 @test "initial: ensure service account runs before route traffic and create deployment" {
-  ensure=$(step_index "$INITIAL" "ensure service account")
+  ensure=$(step_index "$INITIAL" "ensure per-scope service account")
   route=$(step_index "$INITIAL" "route traffic")
   create=$(step_index "$INITIAL" "create deployment")
 
@@ -28,7 +28,7 @@ step_index() {
 }
 
 ensure_step_field() {
-  yq -r ".steps[] | select(.name == \"ensure service account\") | .steps[$1] | $2 | tostring" "$INITIAL"
+  yq -r ".steps[] | select(.name == \"ensure per-scope service account\") | .steps[$1] | $2 | tostring" "$INITIAL"
 }
 
 @test "initial: ensure service account builds only the per-scope service account" {
@@ -50,7 +50,7 @@ ensure_step_field() {
 }
 
 @test "initial: inner step names do not collide with names overlays anchor on" {
-  for name in "apply" "create deployment" "route traffic"; do
+  for name in "apply" "create deployment" "route traffic" "ensure service account" "ensure per-scope service account"; do
     count=$(yq -r "[.. | select(tag == \"!!map\") | select(.name == \"$name\")] | length" "$INITIAL")
     assert_equal "$count" "1" "occurrences of '$name'"
   done
@@ -60,12 +60,12 @@ ensure_step_field() {
   run yq -r '.include[]' "$PROJECT_ROOT/k8s/deployment/workflows/blue_green.yaml"
   assert_contains "$output" "deployment/workflows/initial.yaml"
 
-  run grep -E 'name: (ensure|build|apply) service account' "$PROJECT_ROOT/k8s/deployment/workflows/blue_green.yaml"
+  run grep -E 'name: (ensure|ensure per-scope|build|apply) service account' "$PROJECT_ROOT/k8s/deployment/workflows/blue_green.yaml"
   assert_equal "$status" "1"
 }
 
 @test "scheduled_task overlays do not override the ensure service account steps" {
-  run grep -rE 'name: (ensure|build|apply) service account' "$PROJECT_ROOT/scheduled_task/deployment/workflows"
+  run grep -rE 'name: (ensure|ensure per-scope|build|apply) service account' "$PROJECT_ROOT/scheduled_task/deployment/workflows"
   assert_equal "$status" "1"
 }
 

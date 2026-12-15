@@ -3,10 +3,10 @@ kind: ServiceAccount
 metadata:
   name: {{ .service_account_name }}
   namespace: {{ .k8s_namespace }}
-  {{- if .role_arn }}
+{{- if eq .iam_mode "irsa" }}
   annotations:
     eks.amazonaws.com/role-arn: {{ .role_arn }}
-  {{- end }}
+{{- end }}
   labels:
     nullplatform: "true"
     account: {{ .account.slug }}
@@ -15,8 +15,12 @@ metadata:
     application_id: "{{ .application.id }}"
     namespace: {{ .namespace.slug }}
     namespace_id: "{{ .namespace.id }}"
+{{- if eq .iam_mode "gke" }}
+    environment: "{{ .gke_environment }}"
+{{- else }}
     scope: {{ .scope.slug }}
     scope_id: "{{ .scope.id }}"
+{{- end }}
 {{- $global := index .k8s_modifiers "global" }}
 {{- if $global }}
   {{- $labels := index $global "labels" }}

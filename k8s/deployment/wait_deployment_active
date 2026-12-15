@@ -459,7 +459,9 @@ while true; do
         UNHEALTHY_POD_COUNT=0
         while IFS=$'\t' read -r ts pod_name messages_concat; do
             [ -z "$pod_name" ] && continue
-            ((UNHEALTHY_POD_COUNT++))
+            # Not ((UNHEALTHY_POD_COUNT++)): from 0 it returns 1 and errexit
+            # stops the wait on the first Unhealthy event.
+            UNHEALTHY_POD_COUNT=$((UNHEALTHY_POD_COUNT + 1))
             first_msg=$(printf '%s' "$messages_concat" | tr '\001' '\n' | head -1)
             parsed=$(parse_probe_message "$first_msg" 2>/dev/null) || parsed=""
             probe_kind="${parsed%%|*}"

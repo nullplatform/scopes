@@ -51,6 +51,7 @@ steps:
     configuration:
       # Strict: an unresolved ${np.*} placeholder or invalid object_modifiers / ServiceAccount config fails here.
       STRICT_PLACEHOLDERS: true
+      ALB_AUTOCREATE_ALLOWED: "true"
     output:
       - name: CONTEXT
         type: environment

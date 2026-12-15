@@ -78,7 +78,7 @@ steps:
       group: setting-up
       flavors: [route53]
   # Before route traffic: apply_templates applies every manifest left in OUTPUT_DIR.
-  - name: ensure service account
+  - name: ensure per-scope service account
     type: workflow
     steps:
       - name: build service account
@@ -116,6 +116,10 @@ steps:
       - name: INGRESS_FILE
         type: file
         file: "$OUTPUT_DIR/ingress-$SCOPE_ID-$DEPLOYMENT_ID.yaml"
+  - name: ensure service account
+    type: script
+    file: "$SERVICE_PATH/deployment/ensure_service_account"
+    trace: false
   - name: create deployment
     type: script
     file: "$SERVICE_PATH/deployment/build_deployment"
