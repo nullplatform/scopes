@@ -39,6 +39,7 @@ teardown() {
   unset MANIFEST_BACKUP
   unset KUBECTL_DELETE_TIMEOUT_SECONDS
   unset K8S_NAMESPACE
+  unset DEPLOYMENT_ID KEEP_SERVICE_ACCOUNT
   unset -f kubectl
 }
 
@@ -264,6 +265,50 @@ teardown() {
   local applied
   applied="$(tr '\n' ' ' < "$OUTPUT_DIR/kubectl.log")"
   [ "$applied" = "secret-1-2.yaml secret-files-1-2.yaml service-1-2.yaml deployment-1-2.yaml scaling-1-2.yaml pdb-1-2.yaml dns-endpoint-1-2.yaml ingress-1-2.yaml " ]
+}
+
+@test "apply_templates: a deployment's delete leaves the shared gke service account" {
+  # The entrypoint sets DEPLOYMENT_ID for every action; the workflow says what to keep.
+  export ACTION="delete" DEPLOYMENT_ID="2" KEEP_SERVICE_ACCOUNT="true"
+  for name in deployment-1-2 service_account-1; do
+    echo "apiVersion: v1" > "$OUTPUT_DIR/$name.yaml"
+  done
+  kubectl() { basename "$3" >> "$OUTPUT_DIR/kubectl.log"; return 0; }
+  export -f kubectl
+
+  run bash "$SERVICE_PATH/apply_templates"
+
+  [ "$status" -eq 0 ]
+  [ "$(tr '\n' ' ' < "$OUTPUT_DIR/kubectl.log")" = "deployment-1-2.yaml " ]
+  assert_contains "$output" "📋 Skipping service_account-1.yaml: a deployment does not delete the service account its scopes share"
+}
+
+@test "apply_templates: a scope's delete still deletes its service account, with the DEPLOYMENT_ID the entrypoint sets" {
+  export ACTION="delete"
+  for deployment_id in "null" ""; do
+    export DEPLOYMENT_ID="$deployment_id"
+    echo "apiVersion: v1" > "$OUTPUT_DIR/service_account-1.yaml"
+    rm -f "$OUTPUT_DIR/kubectl.log"
+    kubectl() { basename "$3" >> "$OUTPUT_DIR/kubectl.log"; return 0; }
+    export -f kubectl
+
+    run bash "$SERVICE_PATH/apply_templates"
+
+    [ "$status" -eq 0 ]
+    [ "$(cat "$OUTPUT_DIR/kubectl.log")" = "service_account-1.yaml" ]
+  done
+}
+
+@test "apply_templates: every deployment workflow step that deletes manifests keeps the service account" {
+  # Nested steps and the scheduled_task overrides included.
+  for wf in "$SERVICE_PATH"/deployment/workflows/*.yaml "$PROJECT_ROOT"/scheduled_task/deployment/workflows/*.yaml; do
+    steps=$(yq -r '.. | select(tag == "!!map" and .file == "$SERVICE_PATH/apply_templates" and .configuration.ACTION == "delete") | (.configuration.KEEP_SERVICE_ACCOUNT // "missing")' "$wf")
+    for keep in $steps; do
+      [ "$keep" = "true" ] || { echo "$(basename "$wf"): KEEP_SERVICE_ACCOUNT is $keep"; return 1; }
+    done
+  done
+  # The scope delete removes it, whatever an earlier step left in the environment.
+  [ "$(yq -r '.steps[] | select(.name == "iam") | .steps[] | select(.name == "apply") | .configuration.KEEP_SERVICE_ACCOUNT' "$SERVICE_PATH/scope/workflows/delete.yaml")" = "false" ]
 }
 
 @test "apply_templates: deletes in the reverse order, the ingress first and the secrets last" {
