@@ -33,9 +33,9 @@ ensure_step_field() {
 
 @test "initial: ensure service account builds only the per-scope service account" {
   assert_equal "$(ensure_step_field 0 .name)" "build service account"
-  assert_equal "$(ensure_step_field 0 .file)" '$SERVICE_PATH/scope/iam/build_service_account'
-  assert_equal "$(ensure_step_field 0 .configuration.ACTION)" "create"
-  assert_equal "$(ensure_step_field 0 .configuration.SERVICE_ACCOUNT_MODE)" "per-scope-only"
+  assert_equal "$(ensure_step_field 0 .file)" '$SERVICE_PATH/deployment/build_scope_service_account'
+  # Step configuration can reach the next steps: the script sets ACTION and the mode in its subshell.
+  assert_equal "$(ensure_step_field 0 .configuration)" "null"
   assert_equal "$(ensure_step_field 0 .trace)" "false"
 }
 
@@ -130,7 +130,7 @@ build_context_strict() {
     applied=$(yq -o=json "$PROJECT_ROOT/$wf" | jq -r '
       [.. | objects | select((.file | type) == "string" and (.file | startswith("$SERVICE_PATH")))
           | {file, action: (.configuration.ACTION // "")}]
-      | (map(.file | test("/(build_deployment|build_blue_deployment|scope/iam/build_service_account)$")) | index(true)) as $i
+      | (map(.file | test("/(build_deployment|build_blue_deployment|build_scope_service_account|scope/iam/build_service_account)$")) | index(true)) as $i
       | if $i == null then [] else .[$i:] end
       | map(select((.file | endswith("/apply_templates")) and .action != "delete")) | length')
     assert_equal "$applied" "0" "$wf"

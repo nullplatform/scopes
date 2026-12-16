@@ -131,10 +131,3 @@ teardown() {
   assert_equal "$status" "0"
   assert_equal "$(cat "$KUBECTL_LOG")" "ingress-555-8.yaml"
 }
-
-@test "ensure_service_account: gke mode applies the service account when the per-scope step left its mode in the environment" {
-  export IAM='{"ENABLED":true,"MODE":"gke"}' SERVICE_ACCOUNT_MODE="per-scope-only"
-  run bash -c 'source "$SCRIPT"'
-  assert_equal "$status" "0"
-  assert_equal "$(jq -r .service_account_name "$APPLIED")" "np-123-staging"
-}
