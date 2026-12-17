@@ -1,90 +1,61 @@
 #!/bin/bash
 
-resolve_service_to_service() {
-  local enabled mode gateway_name gateway_default listener_prefix cluster_domain name_pattern
+NP_SERVICE_TO_SERVICE_LABEL="nullplatform.io/stable-service=true"
 
+resolve_service_to_service() {
+  local enabled name
   enabled=$(get_config_value \
     --provider '.providers["container-orchestration"].gateway.service_to_service.enabled' \
     --default "false"
   )
 
-  case "$enabled" in
-    true) ;;
-    false) return 0 ;;
-    *)
-      log error "❌ service_to_service.enabled must be true or false, got: '$enabled'"
-      log error ""
-      log error "🔧 How to fix:"
-      log error "   • Set gateway.service_to_service.enabled in the container-orchestration provider to true or false"
-      log error ""
-      return 1
-      ;;
-  esac
+  if [ "$enabled" != "true" ]; then
+    log debug "🔍 Cluster-local URLs are off (gateway.service_to_service.enabled in the container-orchestration provider)" >&2
+    echo "$CONTEXT"
+    return 0
+  fi
 
-  mode=$(get_config_value \
-    --provider '.providers["container-orchestration"].gateway.service_to_service.mode' \
-    --default "shared"
-  )
+  name=$(service_to_service_name) || return 1
 
-  case "$mode" in
-    shared)
-      if [ "$SCOPE_VISIBILITY" = "public" ]; then
-        gateway_default=$(get_config_value \
-          --provider '.providers["scope-configurations"].networking.gateway_private_name' \
-          --provider '.providers["container-orchestration"].gateway.private_name' \
-          --default "${PRIVATE_GATEWAY_NAME:-gateway-internal}"
-        )
-      else
-        gateway_default="$GATEWAY_NAME"
-      fi
-      ;;
-    dedicated) gateway_default="gateway-in-cluster" ;;
-    *)
-      log error "❌ service_to_service.mode must be shared or dedicated, got: '$mode'"
-      log error ""
-      log error "🔧 How to fix:"
-      log error "   • Set gateway.service_to_service.mode in the container-orchestration provider to shared or dedicated"
-      log error "   • Use the mode the cluster's in-cluster gateway was installed with (gateway.inCluster.mode in the base chart)"
-      log error ""
-      return 1
-      ;;
-  esac
-
-  gateway_name=$(get_config_value \
-    --provider '.providers["container-orchestration"].gateway.service_to_service.gateway_name' \
-    --default "$gateway_default"
-  )
-  listener_prefix=$(get_config_value \
-    --provider '.providers["container-orchestration"].gateway.service_to_service.listener_prefix' \
-    --default "in-cluster-"
-  )
-  cluster_domain=$(get_config_value \
-    --provider '.providers["container-orchestration"].gateway.service_to_service.cluster_domain' \
-    --default "cluster.local"
-  )
-  name_pattern=$(get_config_value \
-    --provider '.providers["container-orchestration"].gateway.service_to_service.name_pattern' \
-    --default "{.application.slug}-{.scope.slug}"
-  )
-
-  jq -nc \
-    --arg mode "$mode" \
-    --arg gateway_name "$gateway_name" \
-    --arg gateway_namespace "$GATEWAY_NAMESPACE" \
-    --arg listener_prefix "$listener_prefix" \
-    --arg cluster_domain "$cluster_domain" \
-    --arg name_pattern "$name_pattern" \
-    '{enabled: true, mode: $mode, gateway_name: $gateway_name, gateway_namespace: $gateway_namespace,
-      gateway_host: "\($gateway_name)-istio.\($gateway_namespace).svc.\($cluster_domain)",
-      listener_prefix: $listener_prefix, cluster_domain: $cluster_domain, name_pattern: $name_pattern}'
+  # No bare <svc>: two namespaces would share one Host.
+  echo "$CONTEXT" | jq --arg svc "$name" '
+    .names.stable_service = $svc
+    | .service_to_service = {
+        enabled: true,
+        gateway_name: "gateway-in-cluster",
+        gateway_namespace: .gateway_namespace,
+        gateway_host: "gateway-in-cluster-istio.\(.gateway_namespace).svc.cluster.local",
+        listener_prefix: "in-cluster-",
+        hostnames: ["\($svc).\(.k8s_namespace).svc.cluster.local", "\($svc).\(.k8s_namespace)"]
+      }'
 }
 
-# No bare <svc>: two namespaces would share one Host; <svc>.<ns> only in dedicated, the shared listener takes *.svc.<domain>.
-service_to_service_hostnames() {
-  echo "$CONTEXT" | jq '
-    if .service_to_service.enabled == true then
-      (.names.stable_service) as $svc | (.k8s_namespace) as $ns
-      | .service_to_service.hostnames = (["\($svc).\($ns).svc.\(.service_to_service.cluster_domain)"]
-          + (if .service_to_service.mode == "dedicated" then ["\($svc).\($ns)"] else [] end))
-    else . end'
+service_to_service_name() {
+  local custom name existing status
+  custom=$(echo "$CONTEXT" | jq -r '.scope.capabilities.service_to_service_name // ""')
+  if [ -n "$custom" ]; then
+    echo "$custom"
+    return 0
+  fi
+
+  name=$(np_name_render 63 "{.application.slug}-{.scope.slug}") || return 1
+
+  existing=$(np_naming_list_by_label service "${K8S_NAMESPACE:-nullplatform}" \
+    "$NP_SERVICE_TO_SERVICE_LABEL,scope_id=$(echo "$CONTEXT" | jq -r '.scope.id'),!nullplatform.io/stable-service-custom")
+  status=$?
+
+  case "$status" in
+    0)
+      existing="${existing%% *}"
+      if [ "$existing" != "$name" ]; then
+        log info "✅ Keeping the existing cluster-local URL name '$existing'" >&2
+      fi
+      echo "$existing"
+      ;;
+    2) echo "$name" ;;
+    *)
+      np_naming_discover_error "the scope's existing cluster-local URL name" "service"
+      return 1
+      ;;
+  esac
 }
