@@ -98,8 +98,9 @@ configuration:
 #    # the scopes of an application in an environment; scope gives each scope its own service
 #    # account, np-scope-<scope id>, deleted with the scope (in azure, with its own managed
 #    # identity of that name, tagged with its scope_id; scope_identity then also carries
-#    # its principal_id, client_id and resource_id). The scope publishes it in its
-#    # service's scope_identity attribute, so the services it links to (e.g.
+#    # its principal_id, client_id and resource_id). With either value the scope publishes
+#    # the identity it runs as in its service's scope_identity attribute, so the services
+#    # it links to (e.g.
 #    # services-gcp-pub-sub) can grant it access. Links are not touched: a link created
 #    # before a scope covers it once the link is updated.
 #    PATH: /nullplatform/custom-scopes/
