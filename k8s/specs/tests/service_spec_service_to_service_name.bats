@@ -11,17 +11,18 @@ render() {
   gomplate -f "$PROJECT_ROOT/k8s/specs/service-spec.json.tpl"
 }
 
-@test "service spec: service_to_service_name is an optional DNS-1035 string" {
+@test "service spec: service_to_service_name is a required DNS-1035 string that may be empty" {
   local expected
   expected=$(cat <<'EOF2'
 {
   "type": "string",
   "title": "Cluster-local URL name",
-  "pattern": "^[a-z]([-a-z0-9]*[a-z0-9])?$",
+  "default": "",
+  "pattern": "^([a-z]([-a-z0-9]*[a-z0-9])?)?$",
   "maxLength": 63,
-  "description": "Name the scope's cluster-local URL starts with ({name}.{namespace}.svc.cluster.local). Empty: {app}-{scope}, or the provider's URL name pattern. Changing it is on you: clients of the old URL stop resolving, and the deploy fails if a Service with this name already exists in the namespace."
+  "description": "Only the name, without dots: the URL is {name}.{namespace}.svc.cluster.local. Empty: {app}-{scope}. Changing it is on you: clients of the old URL stop resolving, and the deploy fails if a Service with this name already exists in the namespace."
 }
-false
+true
 EOF2
 )
   assert_equal "$(render | jq '.attributes.schema | .properties.service_to_service_name, (.required | index("service_to_service_name") != null)')" "$expected"

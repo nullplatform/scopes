@@ -808,70 +808,23 @@ scope_runs_in() {
   assert_equal "$(echo "$CONTEXT" | jq -r '.names | has("stable_service")')" "false"
 }
 
-@test "build_context: service-to-service shared mode defaults to the private gateway, even for a public scope" {
+@test "build_context: service-to-service uses gateway-in-cluster and adds <svc>.<ns>, never the bare <svc>" {
   export CONTEXT=$(echo "$CONTEXT" | jq '.providers["container-orchestration"].gateway.service_to_service = {"enabled": true}')
 
   source "$SCRIPT"
 
-  assert_equal "$(echo "$CONTEXT" | jq -c '.service_to_service | del(.hostnames)')" '{"enabled":true,"mode":"shared","gateway_name":"co-gateway-private","gateway_namespace":"gateways","gateway_host":"co-gateway-private-istio.gateways.svc.cluster.local","listener_prefix":"in-cluster-","cluster_domain":"cluster.local","name_pattern":"{.application.slug}-{.scope.slug}"}'
+  assert_equal "$(echo "$CONTEXT" | jq -c .service_to_service)" '{"enabled":true,"gateway_name":"gateway-in-cluster","gateway_namespace":"gateways","gateway_host":"gateway-in-cluster-istio.gateways.svc.cluster.local","listener_prefix":"in-cluster-","hostnames":["test-app-test-scope.default-namespace.svc.cluster.local","test-app-test-scope.default-namespace"]}'
   assert_equal "$(echo "$CONTEXT" | jq -r .names.stable_service)" "test-app-test-scope"
-  assert_equal "$(echo "$CONTEXT" | jq -c .service_to_service.hostnames)" '["test-app-test-scope.default-namespace.svc.cluster.local"]'
-}
-
-@test "build_context: service-to-service dedicated mode uses gateway-in-cluster and adds <svc>.<ns>, never the bare <svc>" {
-  export CONTEXT=$(echo "$CONTEXT" | jq '.providers["container-orchestration"].gateway.service_to_service = {"enabled": true, "mode": "dedicated"}')
-
-  source "$SCRIPT"
-
-  assert_equal "$(echo "$CONTEXT" | jq -r .service_to_service.gateway_host)" "gateway-in-cluster-istio.gateways.svc.cluster.local"
-  assert_equal "$(echo "$CONTEXT" | jq -c .service_to_service.hostnames)" '["test-app-test-scope.default-namespace.svc.cluster.local","test-app-test-scope.default-namespace"]'
-}
-
-@test "build_context: service-to-service settings from the container-orchestration provider" {
-  export CONTEXT=$(echo "$CONTEXT" | jq '.providers["container-orchestration"].gateway.service_to_service = {"enabled": true, "mode": "dedicated", "gateway_name": "co-in-cluster", "listener_prefix": "s2s-", "cluster_domain": "corp.local"}')
-
-  source "$SCRIPT"
-
-  assert_equal "$(echo "$CONTEXT" | jq -c '.service_to_service | [.mode, .gateway_name, .listener_prefix, .gateway_host]')" '["dedicated","co-in-cluster","s2s-","co-in-cluster-istio.gateways.svc.corp.local"]'
-}
-
-@test "build_context: service-to-service on a public scope uses the private gateway the private ingress uses" {
-  export CONTEXT=$(echo "$CONTEXT" | jq '.providers["container-orchestration"].gateway.service_to_service = {"enabled": true}
-    | .providers["scope-configurations"].networking.gateway_private_name = "sc-gateway-private"')
-
-  source "$SCRIPT"
-
-  assert_equal "$(echo "$CONTEXT" | jq -c '.service_to_service | [.mode, .gateway_name]')" '["shared","sc-gateway-private"]'
 }
 
 @test "build_context: service-to-service ignores the env vars and scope-configurations" {
-  export SERVICE_TO_SERVICE_ENABLED=true SERVICE_TO_SERVICE_MODE=dedicated
-  export CONTEXT=$(echo "$CONTEXT" | jq '.providers["scope-configurations"].networking.service_to_service = {"enabled": true, "mode": "dedicated"}')
+  export SERVICE_TO_SERVICE_ENABLED=true
+  export CONTEXT=$(echo "$CONTEXT" | jq '.providers["scope-configurations"].networking.service_to_service = {"enabled": true}')
 
   source "$SCRIPT"
 
   assert_equal "$(echo "$CONTEXT" | jq -r 'has("service_to_service")')" "false"
   assert_equal "$(echo "$CONTEXT" | jq -r '.names | has("stable_service")')" "false"
-}
-
-@test "build_context: service-to-service fails on an unknown mode" {
-  export CONTEXT=$(echo "$CONTEXT" | jq '.providers["container-orchestration"].gateway.service_to_service = {"enabled": true, "mode": "mesh"}')
-
-  run bash -c 'source "$SCRIPT"'
-
-  [ "$status" -eq 1 ]
-  local expected
-  expected=$(cat <<'EOF'
-🔍 Validating namespace 'default-namespace' exists...
-   ✅ Namespace 'default-namespace' exists
-❌ service_to_service.mode must be shared or dedicated, got: 'mesh'
-
-🔧 How to fix:
-   • Set gateway.service_to_service.mode in the container-orchestration provider to shared or dedicated
-   • Use the mode the cluster's in-cluster gateway was installed with (gateway.inCluster.mode in the base chart)
-EOF
-)
-  assert_equal "$output" "$expected"
 }
 
 @test "build_context: service-to-service enabled accepts a boolean or a string" {
@@ -881,23 +834,4 @@ EOF
     source "$SCRIPT"
     assert_equal "$(echo "$CONTEXT" | jq -r '.service_to_service.enabled')" "true" || return 1
   done
-}
-
-@test "build_context: service-to-service fails on an enabled value that is not a boolean" {
-  export CONTEXT=$(echo "$CONTEXT" | jq '.providers["container-orchestration"].gateway.service_to_service = {"enabled": "yes"}')
-
-  run bash -c 'source "$SCRIPT"'
-
-  [ "$status" -eq 1 ]
-  local expected
-  expected=$(cat <<'EOF'
-🔍 Validating namespace 'default-namespace' exists...
-   ✅ Namespace 'default-namespace' exists
-❌ service_to_service.enabled must be true or false, got: 'yes'
-
-🔧 How to fix:
-   • Set gateway.service_to_service.enabled in the container-orchestration provider to true or false
-EOF
-)
-  assert_equal "$output" "$expected"
 }
