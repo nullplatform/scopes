@@ -126,7 +126,7 @@ the main gateway only. The agent needs `get` on `gateways` in every namespace co
 #### Cluster-local URLs
 
 A scope on the Istio HTTPRoute templates can get a cluster-local URL,
-`{app}-{scope}.{namespace}.svc.cluster.local`, routed through a gateway with the scope's blue-green
+`{app}-{scope}.{namespace}.svc.cluster.local`, routed through `gateway-in-cluster` with the scope's blue-green
 weights. Off by default; see `k8s/docs/service-to-service.md`.
 
 Configured only in the container-orchestration provider:
@@ -134,7 +134,6 @@ Configured only in the container-orchestration provider:
 | Property | Description |
 |----------|-------------|
 | `gateway.service_to_service.enabled` | Create the stable name (default `false`) |
-| `gateway.service_to_service.mode` | `shared` (the private gateway) or `dedicated` (`gateway-in-cluster`) |
 
 ### Deployment
 

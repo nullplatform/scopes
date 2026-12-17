@@ -68,7 +68,7 @@ Here `{.application.slug}` and `{.scope.slug}` are flexible; `{.deployment.id}` 
 |---|---|---|
 | Deployment-scoped names (Deployment, HPA, PDB, Secret, CronJob) | 46 characters by default | `NAMING_MAX_LENGTH` env var, or `naming.max_length` on the `container-orchestration`/`scope-configurations` provider |
 | Scope-scoped names (Ingress, HTTPRoute, serving cert) | 52 characters, fixed | not configurable |
-| Cluster-local URL name (`names.stable_service`) | 63 characters, no id appended | `service_to_service.name_pattern` ([service-to-service.md](service-to-service.md)) |
+| Cluster-local URL name (`names.stable_service`) | 63 characters, no id appended | Scope form's Cluster-local URL name ([service-to-service.md](service-to-service.md)) |
 
 The deployment budget defaults to 46 rather than Kubernetes' 63-character object-name limit because the platform appends a further suffix to derive the ReplicaSet and Pod names (`-<replicaset-hash>-<pod-hash>`, up to 17 characters) — a Deployment name that used the full 63 characters would produce Pod names Kubernetes rejects.
 
@@ -132,4 +132,4 @@ Resolving a scope's existing object name lists both `ingress` and `httproute` in
 - `k8s/naming/tests/qualified.bats` covers the `qualified` strategy, including the naming-budget precedence chain and the pod/CronJob length ceilings.
 - `k8s/naming/tests/pattern.bats` covers pattern validation (discriminant, unsafe paths, separator, literal budget) and the `custom` strategy.
 - `k8s/naming/tests/discover.bats` covers `np_naming_lookup`, `np_naming_discover_blue`, `np_naming_discover_scope`, and the existing-scope-name freeze behavior.
-- `k8s/naming/tests/stable_service.bats` covers `names.stable_service` (pattern, 63-character budget, freeze); `golden.bats` also diffs the cluster-local URL objects in `goldens/s2s-shared` and `goldens/s2s-dedicated`.
+- `k8s/scope/tests/networking/resolve_service_to_service.bats` covers `names.stable_service` (63-character budget, freeze, custom name); `golden.bats` also diffs the cluster-local URL objects in `goldens/s2s` and `goldens/s2s-custom`.
