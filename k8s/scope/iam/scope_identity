@@ -1,0 +1,52 @@
+#!/bin/bash
+
+# IAM.MODE gke or azure with IAM.IDENTITY scope: writes the scope's own identity
+# into the attributes of the scope's service as scope_identity, so the services
+# it links to grant it access from that value, never by deriving it:
+#   gke:   {namespace, name}, the Kubernetes service account np-scope-<scope id>
+#          (built by build_service_account), whose Workload Identity principal
+#          GCP services grant (e.g. services-gcp-pub-sub);
+#   azure: the same, plus the scope's managed identity (created by create_role):
+#          principal_id, which Azure services grant, client_id and resource_id.
+# It runs on create and update. A failure only warns: the scope works, and the
+# next update writes it again.
+
+set -euo pipefail
+
+IAM=${IAM-"{}"}
+
+if [[ "$(echo "$IAM" | jq -r '.ENABLED // false')" != "true" ]]; then
+  return 0
+fi
+IAM_MODE=$(echo "$IAM" | jq -r '.MODE // "irsa"')
+if [[ ( "$IAM_MODE" != "gke" && "$IAM_MODE" != "azure" ) || "$(echo "$IAM" | jq -r '.IDENTITY // "application"')" != "scope" ]]; then
+  log debug "📋 IAM.IDENTITY is not scope, skipping scope identity"
+  return 0
+fi
+
+SCOPE_ID=$(echo "$CONTEXT" | jq -r '.scope.id // empty')
+
+INSTANCE_ID=$(np scope read --id "$SCOPE_ID" --format json 2>/dev/null | jq -r '.instance_id // empty') || INSTANCE_ID=""
+if [[ -z "$INSTANCE_ID" ]]; then
+  log warn "⚠️  Could not find the service of scope $SCOPE_ID: services will not find its service account until the scope is updated"
+  return 0
+fi
+
+IDENTITY=$(jq -nc --arg ns "$(echo "$CONTEXT" | jq -r .k8s_namespace)" --arg name "np-scope-$SCOPE_ID" '{namespace: $ns, name: $name}')
+
+if [[ "$IAM_MODE" == "azure" ]]; then
+  source "$(dirname "${BASH_SOURCE[0]}")/azure_managed_identity"
+  if ! azure_mi_settings warn || ! azure_mi_client_id "np-scope-$SCOPE_ID" 2>/dev/null \
+     || [[ -z "${AZURE_MI_PRINCIPAL_ID:-}" || -z "${AZURE_MI_CLIENT_ID:-}" ]]; then
+    log warn "⚠️  Could not read managed identity 'np-scope-$SCOPE_ID': the identity of scope $SCOPE_ID is not published until the scope is updated"
+    return 0
+  fi
+  IDENTITY=$(echo "$IDENTITY" | jq -c --arg p "$AZURE_MI_PRINCIPAL_ID" --arg c "$AZURE_MI_CLIENT_ID" --arg r "${AZURE_MI_RESOURCE_ID:-}" \
+    '. + {principal_id: $p, client_id: $c, resource_id: $r}')
+fi
+if ! OUT=$(np service patch --id "$INSTANCE_ID" --body "{\"attributes\":{\"scope_identity\":$IDENTITY}}" --format json 2>&1); then
+  log warn "⚠️  Could not publish the identity of scope $SCOPE_ID: $OUT"
+  return 0
+fi
+np_scope_output scope_identity "$IDENTITY"
+log info "   ✅ Published scope identity $(echo "$IDENTITY" | jq -r '"\(.namespace)/\(.name)"')"

@@ -18,7 +18,13 @@ metadata:
     application_id: "{{ .application.id }}"
     namespace: {{ .namespace.slug }}
     namespace_id: "{{ .namespace.id }}"
-{{- if or (eq .iam_mode "gke") (eq .iam_mode "azure") }}
+{{- if and (or (eq .iam_mode "gke") (eq .iam_mode "azure")) (eq (index . "iam_identity" | default "application") "scope") }}
+    scope: {{ .scope.slug }}
+    scope_id: "{{ .scope.id }}"
+{{- if .gke_environment }}
+    environment: "{{ .gke_environment }}"
+{{- end }}
+{{- else if or (eq .iam_mode "gke") (eq .iam_mode "azure") }}
     environment: "{{ .gke_environment }}"
 {{- else }}
     scope: {{ .scope.slug }}

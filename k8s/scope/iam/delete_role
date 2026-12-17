@@ -26,7 +26,8 @@ if [[ "$(echo "$IAM" | jq -r '.MODE // "irsa"')" == "azure" ]]; then
   source "$IAM_SCRIPT_DIR/azure_managed_identity"
 
   NAMESPACE=$(echo "$CONTEXT" | jq -r .k8s_namespace)
-  if ! resolve_iam_role_name "" "$SCOPE_ID" "$NAMESPACE" azure "$(echo "$IAM" | jq -r '.DIMENSION // "environment"')" >/dev/null 2>&1; then
+  IAM_IDENTITY=$(iam_identity "$IAM" 2>/dev/null) || IAM_IDENTITY="application"
+  if ! resolve_iam_role_name "" "$SCOPE_ID" "$NAMESPACE" azure "$(echo "$IAM" | jq -r '.DIMENSION // "environment"')" "$IAM_IDENTITY" >/dev/null 2>&1; then
     log warn "⚠️  IAM mode is azure and the scope cannot name a service account: no managed identity to delete"
     return 0
   fi
@@ -42,7 +43,11 @@ if [[ "$(echo "$IAM" | jq -r '.MODE // "irsa"')" == "azure" ]]; then
   fi
 
   azure_mi_settings warn || return 0
-  azure_mi_delete "$AZURE_MI_NAME" "$NAMESPACE" "$(echo "$CONTEXT" | jq -r .application.id)" "$IAM_GKE_ENVIRONMENT"
+  if [[ "$IAM_IDENTITY" == "scope" ]]; then
+    azure_mi_delete "$AZURE_MI_NAME" "$NAMESPACE" "$(echo "$CONTEXT" | jq -r .application.id)" scope_id "$SCOPE_ID"
+  else
+    azure_mi_delete "$AZURE_MI_NAME" "$NAMESPACE" "$(echo "$CONTEXT" | jq -r .application.id)" environment "$IAM_GKE_ENVIRONMENT"
+  fi
   return 0
 fi
 

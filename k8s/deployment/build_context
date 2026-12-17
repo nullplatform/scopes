@@ -257,12 +257,14 @@ IAM_ENABLED=$(echo "$IAM" | jq -r '.ENABLED // false')
 
 # Without IAM the pods still run as the scope's own service account (mode "none").
 IAM_MODE="none"
+IAM_IDENTITY="application"
 if [[ "$IAM_ENABLED" == "true" ]]; then
   IAM_MODE=$(echo "$IAM" | jq -r '.MODE // "irsa"')
+  IAM_IDENTITY=$(iam_identity "$IAM") || exit 1
 fi
 
 resolve_iam_role_name "$(echo "$IAM" | jq -r .PREFIX)" "$SCOPE_ID" "$K8S_NAMESPACE" \
-  "$IAM_MODE" "$(echo "$IAM" | jq -r '.DIMENSION // "environment"')" || exit 1
+  "$IAM_MODE" "$(echo "$IAM" | jq -r '.DIMENSION // "environment"')" "$IAM_IDENTITY" || exit 1
 SERVICE_ACCOUNT_NAME="$IAM_ROLE_NAME"
 
 resolve_traffic_proxy() {

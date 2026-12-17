@@ -735,6 +735,21 @@
                }
             }
          },
+         "scope_identity": {
+           "type": "object",
+           "title": "Scope identity",
+           "description": "The scope's own identity (IAM.IDENTITY scope), read by the services it links to: its Kubernetes service account and, in azure mode, its managed identity",
+           "readOnly": true,
+           "visibleOn": ["read"],
+           "export": false,
+           "properties": {
+             "namespace": {"type": "string"},
+             "name": {"type": "string"},
+             "principal_id": {"type": "string"},
+             "client_id": {"type": "string"},
+             "resource_id": {"type": "string"}
+           }
+         },
          "protocol": {
            "type": "string",
            "oneOf": [
