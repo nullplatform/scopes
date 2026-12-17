@@ -1,7 +1,8 @@
 #!/usr/bin/env bats
 # =============================================================================
-# Unit tests for iam/scope_identity - publishes the scope's own service account
-# (IAM.IDENTITY scope) in the attributes of the scope's service
+# Unit tests for iam/scope_identity - publishes the service account the scope
+# runs as (IAM.MODE gke or azure, any IAM.IDENTITY) in the attributes of the
+# scope's service
 # =============================================================================
 
 setup() {
@@ -13,7 +14,7 @@ setup() {
 
   export SCRIPT="$BATS_TEST_DIRNAME/../../iam/scope_identity"
   export IAM='{"ENABLED":true,"MODE":"gke","IDENTITY":"scope"}'
-  export CONTEXT='{"k8s_namespace": "apps", "application": {"id": 42}, "scope": {"id": 123}}'
+  export CONTEXT='{"k8s_namespace": "apps", "application": {"id": 42}, "scope": {"id": 123, "dimensions": {"environment": "Production"}}}'
   export NP_LOG="$(mktemp)"
   np() {
     echo "$*" >> "$NP_LOG"
@@ -29,13 +30,33 @@ teardown() {
   rm -f "$NP_LOG"
 }
 
-@test "scope_identity: skips unless IAM.IDENTITY is scope" {
+@test "scope_identity: IAM.IDENTITY application publishes the service account shared by the environment" {
   export IAM='{"ENABLED":true,"MODE":"gke"}'
 
   run bash -c 'source "$SCRIPT"'
 
   assert_equal "$status" "0"
+  assert_contains "$(cat "$NP_LOG")" 'service patch --id svc-123 --body {"attributes":{"scope_identity":{"namespace":"apps","name":"np-42-production"}}}'
+}
+
+@test "scope_identity: skips IAM modes without a Kubernetes service account identity" {
+  export IAM='{"ENABLED":true,"MODE":"irsa","IDENTITY":"scope"}'
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "0"
   assert_empty "$(cat "$NP_LOG")"
+}
+
+@test "scope_identity: a service account that cannot be named only warns" {
+  export IAM='{"ENABLED":true,"MODE":"gke"}'
+  export CONTEXT='{"k8s_namespace": "apps", "application": {"id": 42}, "scope": {"id": 123, "dimensions": {}}}'
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "Could not resolve the service account of scope 123"
+  assert_equal "$(grep -c -- "service patch" "$NP_LOG")" "0"
 }
 
 @test "scope_identity: azure publishes the managed identity's principal with the service account" {
@@ -51,6 +72,21 @@ teardown() {
   body=$(grep '^service patch --id svc-123' "$NP_LOG" | sed 's/^service patch --id svc-123 --body //; s/ --format json$//')
   assert_equal "$(echo "$body" | jq -c .attributes.scope_identity)" \
     '{"namespace":"apps","name":"np-scope-123","principal_id":"principal-9","client_id":"client-9","resource_id":"/subscriptions/sub-0/resourceGroups/rg-identities/providers/Microsoft.ManagedIdentity/userAssignedIdentities/np-scope-123"}'
+}
+
+@test "scope_identity: azure with IAM.IDENTITY application publishes the shared managed identity" {
+  source "$BATS_TEST_DIRNAME/azure_arm_mock.bash"
+  azure_mock_setup
+  export IAM='{"ENABLED":true,"MODE":"azure","AZURE":{"SUBSCRIPTION_ID":"sub-0","RESOURCE_GROUP":"rg-identities"}}'
+  azure_mock_route GET '/userAssignedIdentities/np-42-production\?' 200 \
+    '{"id":"/subscriptions/sub-0/resourceGroups/rg-identities/providers/Microsoft.ManagedIdentity/userAssignedIdentities/np-42-production","tags":{"application_id":"42","environment":"production"},"properties":{"clientId":"client-7","principalId":"principal-7"}}'
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "0"
+  body=$(grep '^service patch --id svc-123' "$NP_LOG" | sed 's/^service patch --id svc-123 --body //; s/ --format json$//')
+  assert_equal "$(echo "$body" | jq -c '.attributes.scope_identity | {name, principal_id, client_id}')" \
+    '{"name":"np-42-production","principal_id":"principal-7","client_id":"client-7"}'
 }
 
 @test "scope_identity: azure publishes nothing when the managed identity cannot be read" {
