@@ -1,17 +1,21 @@
 #!/bin/bash
 
-# IAM.MODE gke or azure with IAM.IDENTITY scope: writes the scope's own identity
-# into the attributes of the scope's service as scope_identity, so the services
-# it links to grant it access from that value, never by deriving it:
-#   gke:   {namespace, name}, the Kubernetes service account np-scope-<scope id>
+# IAM.MODE gke or azure: writes the identity the scope runs as into the
+# attributes of the scope's service as scope_identity, so the services it links
+# to grant that identity access from this value, never by deriving its name:
+#   gke:   {namespace, name}, the Kubernetes service account the scope runs as
 #          (built by build_service_account), whose Workload Identity principal
 #          GCP services grant (e.g. services-gcp-pub-sub);
-#   azure: the same, plus the scope's managed identity (created by create_role):
+#   azure: the same, plus its managed identity (created by create_role):
 #          principal_id, which Azure services grant, client_id and resource_id.
-# It runs on create and update. A failure only warns: the scope works, and the
-# next update writes it again.
+# The name is the one this scope resolves, whatever IAM.IDENTITY is: its own
+# service account (scope) or the one it shares with the scopes of its
+# application in the same IAM.DIMENSION value (application). A failure only
+# warns: the scope works, and the next update writes it again.
 
 set -euo pipefail
+
+source "$(dirname "${BASH_SOURCE[0]}")/../../utils/resolve_iam_role_name"
 
 IAM=${IAM-"{}"}
 
@@ -19,8 +23,8 @@ if [[ "$(echo "$IAM" | jq -r '.ENABLED // false')" != "true" ]]; then
   return 0
 fi
 IAM_MODE=$(echo "$IAM" | jq -r '.MODE // "irsa"')
-if [[ ( "$IAM_MODE" != "gke" && "$IAM_MODE" != "azure" ) || "$(echo "$IAM" | jq -r '.IDENTITY // "application"')" != "scope" ]]; then
-  log debug "📋 IAM.IDENTITY is not scope, skipping scope identity"
+if [[ "$IAM_MODE" != "gke" && "$IAM_MODE" != "azure" ]]; then
+  log debug "📋 IAM.MODE is $IAM_MODE, skipping scope identity"
   return 0
 fi
 
@@ -32,13 +36,21 @@ if [[ -z "$INSTANCE_ID" ]]; then
   return 0
 fi
 
-IDENTITY=$(jq -nc --arg ns "$(echo "$CONTEXT" | jq -r .k8s_namespace)" --arg name "np-scope-$SCOPE_ID" '{namespace: $ns, name: $name}')
+NAMESPACE=$(echo "$CONTEXT" | jq -r .k8s_namespace)
+if ! IAM_IDENTITY=$(iam_identity "$IAM") \
+   || ! resolve_iam_role_name "" "$SCOPE_ID" "$NAMESPACE" "$IAM_MODE" "$(echo "$IAM" | jq -r '.DIMENSION // "environment"')" "$IAM_IDENTITY" >/dev/null; then
+  log warn "⚠️  Could not resolve the service account of scope $SCOPE_ID: its identity is not published until the scope is updated"
+  return 0
+fi
+IDENTITY_NAME="$IAM_ROLE_NAME"
+
+IDENTITY=$(jq -nc --arg ns "$NAMESPACE" --arg name "$IDENTITY_NAME" '{namespace: $ns, name: $name}')
 
 if [[ "$IAM_MODE" == "azure" ]]; then
   source "$(dirname "${BASH_SOURCE[0]}")/azure_managed_identity"
-  if ! azure_mi_settings warn || ! azure_mi_client_id "np-scope-$SCOPE_ID" 2>/dev/null \
+  if ! azure_mi_settings warn || ! azure_mi_client_id "$IDENTITY_NAME" 2>/dev/null \
      || [[ -z "${AZURE_MI_PRINCIPAL_ID:-}" || -z "${AZURE_MI_CLIENT_ID:-}" ]]; then
-    log warn "⚠️  Could not read managed identity 'np-scope-$SCOPE_ID': the identity of scope $SCOPE_ID is not published until the scope is updated"
+    log warn "⚠️  Could not read managed identity '$IDENTITY_NAME': the identity of scope $SCOPE_ID is not published until the scope is updated"
     return 0
   fi
   IDENTITY=$(echo "$IDENTITY" | jq -c --arg p "$AZURE_MI_PRINCIPAL_ID" --arg c "$AZURE_MI_CLIENT_ID" --arg r "${AZURE_MI_RESOURCE_ID:-}" \
