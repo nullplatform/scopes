@@ -69,10 +69,55 @@ _iam_gke_service_account_name() {
   IAM_ROLE_NAME="$name"
 }
 
+# IAM.MODE gke with IAM.IDENTITY scope gives each scope a Kubernetes service
+# account of its own: np-scope-<scope id>. Scope ids are never reused, so a new
+# scope never inherits what was granted to a deleted one, and the name cannot
+# collide with the shared np-<application id>-<environment> (whose second part
+# is always digits). Services cannot derive it from a link, so the scope
+# publishes it (scope/iam/publish_scope_identity). IAM_GKE_ENVIRONMENT is the
+# IAM.DIMENSION value when the scope has one, for the label only. Sets
+# IAM_ROLE_NAME and IAM_GKE_ENVIRONMENT.
+_iam_scope_service_account_name() {
+  local scope_id="$1" dimension="${2:-environment}"
+  if [[ ! "$scope_id" =~ ^[0-9]+$ ]]; then
+    log error "❌ Could not name the service account of scope '$scope_id': IAM.IDENTITY scope needs a numeric scope id"
+    return 1
+  fi
+  local environment
+  environment=$(echo "${CONTEXT:-}" | jq -r --arg d "$dimension" '.scope.dimensions[$d] // empty' | LC_ALL=C tr '[:upper:]' '[:lower:]')
+  # Only for the environment label: a value that is not a DNS-1123 label of at
+  # most 63 characters leaves the label out instead of failing the scope.
+  if [ "${#environment}" -gt 63 ] || [[ ! "$environment" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]]; then
+    environment=""
+  fi
+  # shellcheck disable=SC2034  # read by build_service_account
+  IAM_GKE_ENVIRONMENT="$environment"
+  # shellcheck disable=SC2034  # read by the callers
+  IAM_ROLE_NAME="np-scope-$scope_id"
+}
+
+# iam_identity: IAM.IDENTITY from the IAM JSON in $1, "application" (the shared
+# np-<application id>-<environment>) unless it is "scope". Any other value fails.
+iam_identity() {
+  local identity
+  identity=$(echo "${1:-"{}"}" | jq -r '.IDENTITY // "application"')
+  if [[ "$identity" != "application" && "$identity" != "scope" ]]; then
+    log error "❌ Invalid IAM.IDENTITY '$identity'"
+    log error "🔧 How to fix:"
+    log error "   • Set IAM.IDENTITY to application (one service account per application and environment) or scope (one per scope), or remove it"
+    return 1
+  fi
+  echo "$identity"
+}
+
 resolve_iam_role_name() {
-  local prefix="$1" scope_id="$2" namespace="$3" mode="${4:-irsa}" dimension="${5:-environment}" name
+  local prefix="$1" scope_id="$2" namespace="$3" mode="${4:-irsa}" dimension="${5:-environment}" identity="${6:-application}" name
 
   if [ "$mode" = "gke" ] || [ "$mode" = "azure" ]; then
+    if [ "$identity" = "scope" ]; then
+      _iam_scope_service_account_name "$scope_id" "$dimension"
+      return
+    fi
     _iam_gke_service_account_name "$scope_id" "$dimension" "$mode"
     return
   fi
