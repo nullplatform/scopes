@@ -18,9 +18,10 @@ cleanup_service_to_service() {
 
   rendered=$(echo "$CONTEXT" | jq -r --arg remove_all "$remove_all" '
     if $remove_all != "true" and .service_to_service.enabled == true then
-      (.names.stable_service) as $svc | (.service_to_service.grpc_ports // []) as $grpc
-      | "Service/\($svc)", (.service_to_service.ports[] | . as $port
-          | "HTTPRoute/\($svc)-\(if any($grpc[]; . == $port) then "grpc" else "http" end)-\($port)")
+      "Service/\(.names.stable_service)", ((.names.stable_service) as $svc | (.main_http_port) as $main
+      | "\($svc)-http-\($main)", ((.scope.capabilities.additional_ports // [])[]
+          | select((.type == "HTTP" or .type == "GRPC") and .port != $main)
+          | "\($svc)-\(.type | ascii_downcase)-\(.port)") | "HTTPRoute/\(.)")
     else empty end')
 
   while IFS= read -r stale; do
