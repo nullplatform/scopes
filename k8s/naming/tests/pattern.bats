@@ -267,3 +267,12 @@ setup() {
 	[ "$status" -eq 0 ]
 	rm -f "$err_file"
 }
+
+@test "custom: the service account follows the scope pattern" {
+	export NAMING_STRATEGY=custom
+	export NAMING_SCOPE_PATTERN="{.namespace.slug}-{.scope.slug}-{.scope.id}"
+	kubectl() { echo ""; }
+	names="$(np_naming_resolve)"
+	run jq -r '.service_account' <<< "$names"
+	assert_equal "$output" "payments-production-123456"
+}

@@ -106,3 +106,23 @@ setup() {
 	run jq -r '.additional_ports[0].blue_service_name' <<< "$names"
 	assert_equal "$output" ""
 }
+
+@test "np_naming_resolve: ids names the service account after the scope base name" {
+	names="$(np_naming_resolve)"
+	run jq -r '.service_account' <<< "$names"
+	assert_equal "$output" "k-8-s-production-123456"
+}
+
+@test "np_naming_resolve: ids service account carries no visibility, so it survives a visibility change" {
+	export CONTEXT="$(echo "$CONTEXT" | jq '.ingress_visibility = "internal"')"
+	names="$(np_naming_resolve)"
+	run jq -r '.service_account' <<< "$names"
+	assert_equal "$output" "k-8-s-production-123456"
+}
+
+@test "np_naming_resolve: resolves the service account without a deployment id" {
+	export CONTEXT="$(echo "$CONTEXT" | jq 'del(.deployment)')"
+	names="$(np_naming_resolve)"
+	run jq -r '.service_account' <<< "$names"
+	assert_equal "$output" "k-8-s-production-123456"
+}

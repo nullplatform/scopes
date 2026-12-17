@@ -289,16 +289,45 @@ np_naming_roles_ids() {
 		--arg dns "k8s-$dns_app-$dns_scope-$s-dns" \
 		--arg cert "d-$s" \
 		--arg ingress_base "$scope_base" \
+		--arg service_account "$scope_base" \
 		--arg blue "${blue:+d-$s-$blue}" \
 		--arg strategy "ids" \
 		--arg visibility "$visibility" \
 		'{deployment:$deployment, hpa:$hpa, pdb:$pdb, secret:$secret, secret_files:$secret_files,
 		  cronjob:$cronjob, ingress:$ingress, dns:$dns, cert:$cert, ingress_base:$ingress_base,
-		  blue:$blue, strategy:$strategy, visibility:$visibility}')")"
+		  service_account:$service_account, blue:$blue, strategy:$strategy, visibility:$visibility}')")"
 
 	emitted="$(np_naming_freeze_scope "$emitted" "$scope_base")" || return 1
+	emitted="$(np_naming_freeze_service_account "$emitted")" || return 1
 
 	np_naming_freeze_ports "$emitted"
+}
+
+# The scope's service account belongs to the scope, not to a deployment: it is
+# named after the scope base name and, once it exists, keeps its name whatever
+# the strategy or patterns say now. An IAM role or a pod identity association
+# may trust it by name, so renaming it would leave the pods without
+# credentials.
+np_naming_freeze_service_account() {
+	local emitted="$1"
+
+	local existing discover_status
+	existing="$(np_naming_discover_service_account "${K8S_NAMESPACE:-nullplatform}" "$NP_NAME_SCOPE_ID")"
+	discover_status=$?
+
+	case "$discover_status" in
+		0)
+			log info "✅ Keeping the existing service account name '$existing'" >&2
+			emitted="$(echo "$emitted" | jq --arg name "$existing" '.service_account = $name')"
+			;;
+		2) ;;
+		*)
+			np_naming_discover_error "the scope's existing service account name" "serviceaccount"
+			return 1
+			;;
+	esac
+
+	echo "$emitted"
 }
 
 np_naming_freeze_scope() {
@@ -372,7 +401,7 @@ np_naming_emit() {
 		'{deployment: $f.deployment, service: $f.deployment, hpa: $f.hpa, pdb: $f.pdb,
 		  secret: $f.secret, secret_files: $f.secret_files, cronjob: $f.cronjob,
 		  scope_ingress: $f.ingress, scope_dns: $f.dns,
-		  serving_cert: $f.cert,
+		  serving_cert: $f.cert, service_account: $f.service_account,
 		  blue_deployment: $f.blue, blue_service: $f.blue,
 		  additional_ports: $additional_ports}'
 }
@@ -453,12 +482,15 @@ np_naming_roles_patterned() {
 		--arg dns "$base_dns" \
 		--arg cert "$base_s" \
 		--arg ingress_base "$base_s" \
+		--arg service_account "$base_s" \
 		--arg blue "" \
 		--arg strategy "$strategy" \
 		--arg visibility "" \
 		'{deployment:$deployment, hpa:$hpa, pdb:$pdb, secret:$secret, secret_files:$secret_files,
 		  cronjob:$cronjob, ingress:$ingress, dns:$dns, cert:$cert, ingress_base:$ingress_base,
-		  blue:$blue, strategy:$strategy, visibility:$visibility}')")"
+		  service_account:$service_account, blue:$blue, strategy:$strategy, visibility:$visibility}')")"
+
+	emitted="$(np_naming_freeze_service_account "$emitted")" || return 1
 
 	np_naming_freeze_ports "$emitted"
 }
@@ -597,6 +629,16 @@ np_naming_discover_scope() {
 	esac
 
 	return 2
+}
+
+np_naming_discover_service_account() {
+	local namespace="$1" scope_id="$2"
+	local names status
+	names="$(np_naming_list_by_label serviceaccount "$namespace" "scope_id=$scope_id")"
+	status=$?
+
+	[ "$status" -eq 0 ] && echo "${names%% *}"
+	return "$status"
 }
 
 np_naming_discover_dns() {

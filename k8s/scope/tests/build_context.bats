@@ -16,7 +16,7 @@ setup() {
   kubectl() {
     case "$1" in
       get)
-        if [ "$2" = "namespace" ]; then
+        if [ "$2" = "namespace" ] || [ "$2" = "serviceaccount" ]; then
           return 0
         fi
         ;;
@@ -171,6 +171,7 @@ teardown() {
       "scope_ingress": "k-8-s-test-scope-test-scope-123-internet-facing",
       "scope_dns": "k8s-test-app-test-scope-test-scope-123-dns",
       "serving_cert": "d-test-scope-123",
+      "service_account": "k-8-s-test-scope-test-scope-123",
       "blue_deployment": "",
       "blue_service": ""
     }
@@ -248,6 +249,7 @@ teardown() {
       "scope_ingress": "k-8-s-test-scope-test-scope-123-internal",
       "scope_dns": "k8s-test-app-test-scope-test-scope-123-dns",
       "serving_cert": "d-test-scope-123",
+      "service_account": "k-8-s-test-scope-test-scope-123",
       "blue_deployment": "",
       "blue_service": ""
     }

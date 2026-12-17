@@ -14,7 +14,7 @@ setup() {
 		echo "$*" >> "$KUBECTL_LOG"
 		case "$1 $2" in
 			"get namespace") return 0 ;;
-			"get ingress"|"get httproute"|"get dnsendpoint") echo ""; return 0 ;;
+			"get ingress"|"get httproute"|"get dnsendpoint"|"get serviceaccount") echo ""; return 0 ;;
 		esac
 		return 1
 	}

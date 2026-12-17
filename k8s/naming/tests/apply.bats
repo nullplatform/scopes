@@ -45,7 +45,7 @@ setup() {
 @test "np_naming_apply_to_context: aborts instead of falling back when the blue service lookup fails" {
 	kubectl() {
 		case "$*" in
-			*"get service"*) echo "Error from server (Forbidden): ..." >&2; return 1 ;;
+			*"get service "*) echo "Error from server (Forbidden): ..." >&2; return 1 ;;
 			*"get deployment"*) echo '{"items":[]}' ;;
 			*) echo "" ;;
 		esac

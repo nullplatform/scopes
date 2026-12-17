@@ -107,3 +107,21 @@ setup() {
 	assert_equal "$output" "customer-no-production-789012"
 	[ "${#output}" -le 30 ]
 }
+
+@test "qualified: names the service account like the scope ingress" {
+	export NAMING_STRATEGY=qualified
+	kubectl() { echo ""; }
+	names="$(np_naming_resolve)"
+	run jq -r '.service_account, .scope_ingress' <<< "$names"
+	assert_equal "$(echo "$output" | sed -n 1p)" "checkout-api-production-123456"
+	assert_equal "$(echo "$output" | sed -n 2p)" "checkout-api-production-123456"
+}
+
+@test "qualified: the service account name carries no deployment id" {
+	export NAMING_STRATEGY=qualified
+	kubectl() { echo ""; }
+	first="$(np_naming_resolve | jq -r .service_account)"
+	export CONTEXT="$(echo "$CONTEXT" | jq '.deployment.id = 999999')"
+	second="$(np_naming_resolve | jq -r .service_account)"
+	assert_equal "$first" "$second"
+}

@@ -173,14 +173,14 @@ golden_name() {
 
 @test "np_naming_discover_scope: keeps the legacy name when the live Ingress is blue-green shaped" {
 	local name; name="$(golden_name k8s-blue-green-ingress.yaml 0)"
-	kubectl() { [ "$2" = "ingress" ] && echo "$name"; }
+	kubectl() { [ "$2" = "ingress" ] && echo "$name"; return 0; }
 	run np_naming_discover_scope nullplatform 123456
 	assert_equal "$output" "$name"
 }
 
 @test "np_naming_discover_scope: keeps the legacy name when the live Ingress is initial shaped" {
 	local name; name="$(golden_name k8s-initial-ingress.yaml 0)"
-	kubectl() { [ "$2" = "ingress" ] && echo "$name"; }
+	kubectl() { [ "$2" = "ingress" ] && echo "$name"; return 0; }
 	run np_naming_discover_scope nullplatform 123456
 	assert_equal "$output" "$name"
 }
@@ -215,7 +215,7 @@ golden_name() {
 	local main_name port_name
 	main_name="$(golden_name k8s-blue-green-ingress.yaml 0)"
 	port_name="$(golden_name k8s-blue-green-ingress.yaml 1)"
-	kubectl() { [ "$2" = "ingress" ] && echo "$port_name $main_name"; }
+	kubectl() { [ "$2" = "ingress" ] && echo "$port_name $main_name"; return 0; }
 	run np_naming_discover_scope nullplatform 123456
 	assert_equal "$output" "$main_name"
 }
@@ -251,7 +251,7 @@ golden_name() {
 	local main_name orphan_name
 	main_name="$(golden_name k8s-blue-green-ingress.yaml 0)"
 	orphan_name="$(golden_name k8s-blue-green-ingress.yaml 2)"
-	kubectl() { [ "$2" = "ingress" ] && echo "$orphan_name $main_name"; }
+	kubectl() { [ "$2" = "ingress" ] && echo "$orphan_name $main_name"; return 0; }
 	run np_naming_discover_scope nullplatform 123456
 	assert_equal "$output" "$main_name"
 }
@@ -352,7 +352,7 @@ golden_name() {
 
 @test "np_naming_discover_dns: keeps the legacy DNSEndpoint name from the golden" {
 	local name; name="$(golden_name k8s-dns-endpoint.yaml 0)"
-	kubectl() { [ "$2" = "dnsendpoint" ] && echo "$name"; }
+	kubectl() { [ "$2" = "dnsendpoint" ] && echo "$name"; return 0; }
 	run np_naming_discover_dns nullplatform 123456
 	assert_equal "$output" "$name"
 }
@@ -389,7 +389,7 @@ golden_name() {
 @test "qualified: keeps an existing scope ingress name instead of renaming it" {
 	export NAMING_STRATEGY=qualified
 	local name; name="$(golden_name k8s-blue-green-ingress.yaml 0)"
-	kubectl() { [ "$2" = "ingress" ] && echo "$name"; }
+	kubectl() { [ "$2" = "ingress" ] && echo "$name"; return 0; }
 	names="$(np_naming_resolve 2>/dev/null)"
 	run jq -r .scope_ingress <<< "$names"
 	assert_equal "$output" "$name"
@@ -398,7 +398,7 @@ golden_name() {
 @test "qualified: keeps a custom-era ingress name when the strategy changes to qualified" {
 	export NAMING_STRATEGY=qualified
 	local custom_name="payments-checkout-api-123456"
-	kubectl() { [ "$2" = "ingress" ] && echo "$custom_name"; }
+	kubectl() { [ "$2" = "ingress" ] && echo "$custom_name"; return 0; }
 	names="$(np_naming_resolve 2>/dev/null)"
 	run jq -r .scope_ingress <<< "$names"
 	assert_equal "$output" "$custom_name"
@@ -408,7 +408,7 @@ golden_name() {
 	export NAMING_STRATEGY=custom
 	export NAMING_SCOPE_PATTERN="{.namespace.slug}-{.scope.slug}-{.scope.id}"
 	local qualified_name="checkout-api-production-123456"
-	kubectl() { [ "$2" = "ingress" ] && echo "$qualified_name"; }
+	kubectl() { [ "$2" = "ingress" ] && echo "$qualified_name"; return 0; }
 	names="$(np_naming_resolve 2>/dev/null)"
 	run jq -r .scope_ingress <<< "$names"
 	assert_equal "$output" "$qualified_name"
@@ -426,7 +426,7 @@ golden_name() {
 @test "ids: keeps a qualified-era scope ingress name when the strategy changes back to ids" {
 	export NAMING_STRATEGY=ids
 	local qualified_name="checkout-api-production-123456"
-	kubectl() { [ "$2" = "ingress" ] && echo "$qualified_name"; }
+	kubectl() { [ "$2" = "ingress" ] && echo "$qualified_name"; return 0; }
 	names="$(np_naming_resolve 2>/dev/null)"
 	run jq -r .scope_ingress <<< "$names"
 	assert_equal "$output" "$qualified_name"
@@ -434,7 +434,7 @@ golden_name() {
 
 @test "ids: keeps a qualified-era per-port ingress name when the strategy changes back to ids" {
 	export NAMING_STRATEGY=ids
-	kubectl() { [ "$2" = "ingress" ] && echo "checkout-api-production-123456 checkout-api-production-123456-grpc-9090"; }
+	kubectl() { [ "$2" = "ingress" ] && echo "checkout-api-production-123456 checkout-api-production-123456-grpc-9090"; return 0; }
 	names="$(np_naming_resolve 2>/dev/null)"
 	run jq -r '.additional_ports[0].ingress_name' <<< "$names"
 	assert_equal "$output" "checkout-api-production-123456-grpc-9090"
@@ -456,7 +456,7 @@ golden_name() {
 
 @test "ids: a visibility change still renames the scope ingress, as the ids formula dictates" {
 	export NAMING_STRATEGY=ids
-	kubectl() { [ "$2" = "ingress" ] && echo "k-8-s-production-123456-internal"; }
+	kubectl() { [ "$2" = "ingress" ] && echo "k-8-s-production-123456-internal"; return 0; }
 	names="$(np_naming_resolve 2>/dev/null)"
 	run jq -r .scope_ingress <<< "$names"
 	assert_equal "$output" "k-8-s-production-123456-internet-facing"
@@ -464,7 +464,7 @@ golden_name() {
 
 @test "ids: an ids-era name from another visibility does not freeze the per-port ingress either" {
 	export NAMING_STRATEGY=ids
-	kubectl() { [ "$2" = "ingress" ] && echo "k-8-s-production-123456-internal k-8-s-production-123456-grpc-9090-internal"; }
+	kubectl() { [ "$2" = "ingress" ] && echo "k-8-s-production-123456-internal k-8-s-production-123456-grpc-9090-internal"; return 0; }
 	names="$(np_naming_resolve 2>/dev/null)"
 	run jq -r '.additional_ports[0].ingress_name' <<< "$names"
 	assert_equal "$output" "k-8-s-production-123456-grpc-9090-internet-facing"
@@ -481,7 +481,7 @@ golden_name() {
 
 @test "ids: a frozen ingress name does not freeze the deployment or the cert name" {
 	export NAMING_STRATEGY=ids
-	kubectl() { [ "$2" = "ingress" ] && echo "checkout-api-production-123456"; }
+	kubectl() { [ "$2" = "ingress" ] && echo "checkout-api-production-123456"; return 0; }
 	names="$(np_naming_resolve 2>/dev/null)"
 	assert_equal "$(jq -r .deployment <<< "$names")" "d-123456-789012"
 	assert_equal "$(jq -r .serving_cert <<< "$names")" "d-123456"
@@ -498,7 +498,7 @@ golden_name() {
 @test "qualified: a frozen ingress name does not freeze the deployment name" {
 	export NAMING_STRATEGY=qualified
 	local name; name="$(golden_name k8s-blue-green-ingress.yaml 0)"
-	kubectl() { [ "$2" = "ingress" ] && echo "$name"; }
+	kubectl() { [ "$2" = "ingress" ] && echo "$name"; return 0; }
 	names="$(np_naming_resolve 2>/dev/null)"
 	run jq -r .deployment <<< "$names"
 	assert_equal "$output" "checkout-api-production-789012"
@@ -561,7 +561,7 @@ golden_name() {
 @test "qualified: keeping an existing name is logged" {
 	export NAMING_STRATEGY=qualified
 	local name; name="$(golden_name k8s-initial-ingress.yaml 0)"
-	kubectl() { [ "$2" = "ingress" ] && echo "$name"; }
+	kubectl() { [ "$2" = "ingress" ] && echo "$name"; return 0; }
 	run np_naming_resolve
 	assert_contains "$output" "✅ Keeping the existing scope object name '$name'"
 }
@@ -627,4 +627,47 @@ golden_name() {
 	assert_contains "$output" "   - RBAC denies reading dnsendpoint in namespace 'nullplatform'"
 	assert_contains "$output" "🔧 How to fix:"
 	assert_contains "$output" "   • Verify cluster connectivity and RBAC for dnsendpoint"
+}
+
+@test "np_naming_discover_service_account: returns the service account labelled with the scope id" {
+	kubectl() { [ "$2" = "serviceaccount" ] && [[ "$*" == *"scope_id=123456"* ]] && echo "nullplatform-scopes-123456"; return 0; }
+	run np_naming_discover_service_account nullplatform 123456
+	[ "$status" -eq 0 ]
+	assert_equal "$output" "nullplatform-scopes-123456"
+}
+
+@test "np_naming_discover_service_account: returns not-found when no service account carries the label" {
+	kubectl() { echo ""; }
+	run np_naming_discover_service_account nullplatform 123456
+	[ "$status" -eq 2 ]
+	assert_equal "$output" ""
+}
+
+@test "np_naming_discover_service_account: a failed lookup returns 1, distinct from not-found" {
+	kubectl() { echo "Error from server (Forbidden): ..."; return 1; }
+	run np_naming_discover_service_account nullplatform 123456
+	[ "$status" -eq 1 ]
+}
+
+@test "np_naming_resolve: ids keeps the name of an existing service account of the scope" {
+	kubectl() { [ "$2" = "serviceaccount" ] && echo "nullplatform-scopes-123456"; return 0; }
+	names="$(np_naming_resolve)"
+	run jq -r '.service_account' <<< "$names"
+	assert_equal "$output" "nullplatform-scopes-123456"
+}
+
+@test "np_naming_resolve: qualified keeps the name of an existing service account of the scope" {
+	export NAMING_STRATEGY=qualified
+	kubectl() { [ "$2" = "serviceaccount" ] && echo "nullplatform-scopes-123456"; return 0; }
+	names="$(np_naming_resolve)"
+	run jq -r '.service_account, .scope_ingress' <<< "$names"
+	assert_equal "$(echo "$output" | sed -n 1p)" "nullplatform-scopes-123456"
+	assert_equal "$(echo "$output" | sed -n 2p)" "checkout-api-production-123456"
+}
+
+@test "np_naming_resolve: fails loudly when the service account lookup fails, instead of computing a fresh name" {
+	kubectl() { if [ "$2" = "serviceaccount" ]; then echo "Error from server (Forbidden): ..."; return 1; fi; echo ""; }
+	run np_naming_resolve
+	[ "$status" -ne 0 ]
+	assert_contains "$output" "serviceaccount"
 }
