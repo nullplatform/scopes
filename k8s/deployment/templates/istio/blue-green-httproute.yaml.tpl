@@ -84,18 +84,19 @@ metadata:
   name: {{ .names.stable_service }}
   namespace: {{ .k8s_namespace }}
 {{- template "stable-metadata" (coll.Dict "root" . "modifier" "service") }}
-{{- if has $s2s "previous_hostnames" }}
-    nullplatform.io/previous-hostnames: {{ $s2s.previous_hostnames | data.ToJSON | strings.Quote }}
-{{- end }}
 spec:
   type: ExternalName
-  externalName: {{ if has $s2s "external_name" }}{{ $s2s.external_name }}{{ else }}{{ $s2s.gateway_host }}{{ end }}
+  externalName: {{ $s2s.gateway_host }}
   ports:
-{{- range $s2s.ports }}
-{{- $port := . }}{{ $type := "http" }}{{ range $s2s.grpc_ports }}{{ if eq . $port }}{{ $type = "grpc" }}{{ end }}{{ end }}
-    - name: {{ $type }}-{{ . }}
+    - name: http-{{ .main_http_port }}
       protocol: TCP
-      port: {{ . }}
+      port: {{ .main_http_port }}
+{{- range (index .scope.capabilities "additional_ports") }}
+{{- if and (or (eq .type "HTTP") (eq .type "GRPC")) (ne .port $.main_http_port) }}
+    - name: {{ strings.ToLower .type }}-{{ .port }}
+      protocol: TCP
+      port: {{ .port }}
+{{- end }}
 {{- end }}
 ---
 apiVersion: gateway.networking.k8s.io/v1
@@ -115,7 +116,6 @@ spec:
       name: {{ $s2s.gateway_name }}
       namespace: {{ $s2s.gateway_namespace }}
       sectionName: {{ $s2s.listener_prefix }}{{ .main_http_port }}
-{{- template "s2s-previous-parents" (coll.Dict "s2s" $s2s "port" .main_http_port) }}
   rules:
     - backendRefs:
         - group: ""
@@ -152,7 +152,6 @@ spec:
       name: {{ $s2s.gateway_name }}
       namespace: {{ $s2s.gateway_namespace }}
       sectionName: {{ $s2s.listener_prefix }}{{ .port }}
-{{- template "s2s-previous-parents" (coll.Dict "s2s" $s2s "port" .port) }}
   rules:
     - backendRefs:
 {{- $blue_svc_exists := true }}
@@ -185,19 +184,7 @@ spec:
             value: /
 {{- end }}
 {{- end }}
-{{ end }}{{ define "s2s-previous-parents" }}
-{{- if and (has .s2s "previous_parents") (has .s2s.previous_parents (print .port)) }}
-{{- range index .s2s.previous_parents (print .port) }}
-    - group: gateway.networking.k8s.io
-      kind: Gateway
-      name: {{ .name }}
-      namespace: {{ .namespace }}
-{{- if has . "sectionName" }}
-      sectionName: {{ .sectionName }}
-{{- end }}
-{{- end }}
-{{- end }}
-{{- end }}{{ define "stable-metadata" }}
+{{ end }}{{ define "stable-metadata" }}
   labels:
     nullplatform: "true"
     account: {{ .root.account.slug }}

@@ -111,8 +111,7 @@
       },
       "gateway": {
         "service_to_service": {
-          "enabled": true,
-          "mode": "dedicated"
+          "enabled": true
         }
       }
     },

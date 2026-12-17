@@ -74,7 +74,8 @@
          "additional_ports",
          "main_http_port",
          "protocol",
-         "continuous_delivery"
+         "continuous_delivery",
+         "service_to_service_name"
       ],
       "uiSchema":{
          "type":"VerticalLayout",
@@ -708,9 +709,10 @@
          "service_to_service_name":{
             "type":"string",
             "title":"Cluster-local URL name",
-            "pattern":"^[a-z]([-a-z0-9]*[a-z0-9])?$",
+            "default":"",
+            "pattern":"^([a-z]([-a-z0-9]*[a-z0-9])?)?$",
             "maxLength":63,
-            "description":"Name the scope's cluster-local URL starts with ({name}.{namespace}.svc.cluster.local). Empty: {app}-{scope}, or the provider's URL name pattern. Changing it is on you: clients of the old URL stop resolving, and the deploy fails if a Service with this name already exists in the namespace."
+            "description":"Only the name, without dots: the URL is {name}.{namespace}.svc.cluster.local. Empty: {app}-{scope}. Changing it is on you: clients of the old URL stop resolving, and the deploy fails if a Service with this name already exists in the namespace."
          },
          "continuous_delivery":{
             "type":"object",
