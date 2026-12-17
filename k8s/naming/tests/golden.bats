@@ -55,30 +55,22 @@ teardown() {
 	assert_equal "$output" "15"
 }
 
-@test "golden: service-to-service shared mode renders the stable Service and one internal HTTPRoute per HTTP and GRPC port" {
+@test "golden: service-to-service renders the stable Service and one internal HTTPRoute per HTTP and GRPC port" {
 	"$PROJECT_ROOT/k8s/naming/tests/render_golden.sh" \
-		"$PROJECT_ROOT/k8s/naming/tests/fixtures/context-s2s-shared-raw.json" "$RENDER_DIR"
+		"$PROJECT_ROOT/k8s/naming/tests/fixtures/context-s2s-raw.json" "$RENDER_DIR"
 	for f in k8s-service.yaml k8s-istio-service.yaml k8s-istio-initial-httproute.yaml k8s-istio-blue-green-httproute.yaml; do
-		run diff "$PROJECT_ROOT/k8s/naming/tests/goldens/s2s-shared/$f" "$RENDER_DIR/$f"
-		[ "$status" -eq 0 ]
-	done
-}
-
-@test "golden: service-to-service dedicated mode adds the <svc>.<ns> hostname" {
-	"$PROJECT_ROOT/k8s/naming/tests/render_golden.sh" \
-		"$PROJECT_ROOT/k8s/naming/tests/fixtures/context-s2s-dedicated-raw.json" "$RENDER_DIR"
-	for f in k8s-service.yaml k8s-istio-service.yaml k8s-istio-initial-httproute.yaml k8s-istio-blue-green-httproute.yaml; do
-		run diff "$PROJECT_ROOT/k8s/naming/tests/goldens/s2s-dedicated/$f" "$RENDER_DIR/$f"
+		run diff "$PROJECT_ROOT/k8s/naming/tests/goldens/s2s/$f" "$RENDER_DIR/$f"
 		[ "$status" -eq 0 ]
 	done
 }
 
 @test "golden: service-to-service objects carry no deployment_id, so deployment cleanup never removes them" {
 	"$PROJECT_ROOT/k8s/naming/tests/render_golden.sh" \
-		"$PROJECT_ROOT/k8s/naming/tests/fixtures/context-s2s-shared-raw.json" "$RENDER_DIR"
+		"$PROJECT_ROOT/k8s/naming/tests/fixtures/context-s2s-raw.json" "$RENDER_DIR"
 	run yq ea -N 'select(.metadata.labels["nullplatform.io/stable-service"] == "true") | .metadata.labels | has("deployment_id")' \
 		"$RENDER_DIR/k8s-istio-blue-green-httproute.yaml"
 	assert_equal "$output" "false
+false
 false
 false
 false"
@@ -86,7 +78,7 @@ false"
 
 @test "golden: service-to-service renders valid multi-document YAML" {
 	"$PROJECT_ROOT/k8s/naming/tests/render_golden.sh" \
-		"$PROJECT_ROOT/k8s/naming/tests/fixtures/context-s2s-dedicated-raw.json" "$RENDER_DIR"
+		"$PROJECT_ROOT/k8s/naming/tests/fixtures/context-s2s-raw.json" "$RENDER_DIR"
 	run yq ea -N '.kind' "$RENDER_DIR/k8s-istio-initial-httproute.yaml"
 	assert_equal "$output" "HTTPRoute
 Service
@@ -98,11 +90,12 @@ HTTPRoute"
 
 @test "golden: service-to-service names GRPC ports grpc-<port> with appProtocol grpc, so the gateway speaks HTTP/2 upstream" {
 	"$PROJECT_ROOT/k8s/naming/tests/render_golden.sh" \
-		"$PROJECT_ROOT/k8s/naming/tests/fixtures/context-s2s-shared-raw.json" "$RENDER_DIR"
+		"$PROJECT_ROOT/k8s/naming/tests/fixtures/context-s2s-raw.json" "$RENDER_DIR"
 	run yq ea -N 'select(.spec.type == "ExternalName") | .spec.ports[].name' "$RENDER_DIR/k8s-istio-initial-httproute.yaml"
 	assert_equal "$output" "http-8080
 grpc-9090
-http-8083"
+http-8083
+http-8082"
 	for f in k8s-service.yaml k8s-istio-service.yaml; do
 		run yq ea -N 'select(.metadata.name == "d-123456-789012-grpc-9090") | .spec.ports[0].appProtocol' "$RENDER_DIR/$f"
 		assert_equal "$output" "grpc"
@@ -122,23 +115,11 @@ d-123456-789012-grpc-9090
 d-123456-789012-http-8081"
 }
 
-@test "golden: service-to-service during a gateway move keeps the ExternalName and adds the previous parents" {
-	GOLDEN_CONTEXT_PATCH='.service_to_service.external_name = "gateway-private-istio.gateways.svc.cluster.local"
-		| .service_to_service.previous_parents = {"8080": [{"name": "gateway-private", "namespace": "gateways", "sectionName": "in-cluster-8080"}]}
-		| .service_to_service.previous_hostnames = ["checkout-api-production.nullplatform.svc.cluster.local"]' \
-		"$PROJECT_ROOT/k8s/naming/tests/render_golden.sh" \
-		"$PROJECT_ROOT/k8s/naming/tests/fixtures/context-s2s-dedicated-raw.json" "$RENDER_DIR"
-	for f in k8s-istio-initial-httproute.yaml k8s-istio-blue-green-httproute.yaml; do
-		run diff "$PROJECT_ROOT/k8s/naming/tests/goldens/s2s-move/$f" "$RENDER_DIR/$f"
-		[ "$status" -eq 0 ]
-	done
-}
-
 @test "golden: service-to-service with a custom in-cluster name renders it and marks its objects" {
 	GOLDEN_CONTEXT_PATCH='.scope.capabilities.service_to_service_name = "checkout" | .names.stable_service = "checkout"
 		| .service_to_service.hostnames |= map(sub("^checkout-api-production"; "checkout"))' \
 		"$PROJECT_ROOT/k8s/naming/tests/render_golden.sh" \
-		"$PROJECT_ROOT/k8s/naming/tests/fixtures/context-s2s-shared-raw.json" "$RENDER_DIR"
+		"$PROJECT_ROOT/k8s/naming/tests/fixtures/context-s2s-raw.json" "$RENDER_DIR"
 	for f in k8s-istio-initial-httproute.yaml k8s-istio-blue-green-httproute.yaml; do
 		run diff "$PROJECT_ROOT/k8s/naming/tests/goldens/s2s-custom/$f" "$RENDER_DIR/$f"
 		[ "$status" -eq 0 ]
