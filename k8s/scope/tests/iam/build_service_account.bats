@@ -572,3 +572,72 @@ gke_delete_setup() {
   assert_empty "$(cat "$NP_LOG" 2>/dev/null)"
   assert_equal "$(ls "$OUTPUT_DIR")" ""
 }
+
+# =============================================================================
+# IAM.IDENTITY scope: a service account per scope
+# =============================================================================
+
+@test "build_service_account: gke with identity scope builds np-scope-<scope id> with the scope's labels" {
+  export IAM='{"ENABLED":"true","MODE":"gke","IDENTITY":"scope"}'
+  export SCOPE_ID="123"
+  kubectl() { return 0; }
+  export -f kubectl
+  render_real_template
+  CONTEXT=$(echo "$CONTEXT" | jq '.scope.dimensions = {"environment": "Production"}')
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "0"
+  rendered="$OUTPUT_DIR/service_account-$SCOPE_ID.yaml"
+  assert_equal "$(yq -r '.metadata.name' "$rendered")" "np-scope-123"
+  assert_equal "$(yq -r '.metadata.labels.scope_id' "$rendered")" "123"
+  assert_equal "$(yq -r '.metadata.labels.scope' "$rendered")" "test-scope"
+  assert_equal "$(yq -r '.metadata.labels.application_id' "$rendered")" "42"
+  assert_equal "$(yq -r '.metadata.labels.environment' "$rendered")" "production"
+}
+
+@test "build_service_account: gke with identity scope deletes the scope's service account without asking for other scopes" {
+  export IAM='{"ENABLED":"true","MODE":"gke","IDENTITY":"scope"}'
+  export SCOPE_ID="123"
+  export ACTION="delete"
+  np() { echo "np should not be called" >&2; return 1; }
+  kubectl() {
+    case "$*" in
+      "get serviceaccount np-scope-123 -n test-ns"*) echo '{"metadata":{"labels":{"application_id":"42","scope_id":"123"}}}' ;;
+    esac
+  }
+  export -f np kubectl
+  render_real_template
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "0"
+  assert_equal "$(echo "$output" | grep -c "np should not be called")" "0"
+  assert_equal "$(yq -r '.metadata.name' "$OUTPUT_DIR/service_account-$SCOPE_ID.yaml")" "np-scope-123"
+}
+
+@test "build_service_account: gke with identity scope refuses a service account of another scope" {
+  export IAM='{"ENABLED":"true","MODE":"gke","IDENTITY":"scope"}'
+  export SCOPE_ID="123"
+  kubectl() {
+    case "$*" in
+      "get serviceaccount np-scope-123 -n test-ns"*) echo '{"metadata":{"labels":{"application_id":"42","scope_id":"999"}}}' ;;
+    esac
+  }
+  export -f kubectl
+  render_real_template
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "1"
+  assert_contains "$output" "application_id/scope_id labels '42 999', not '42 123'"
+}
+
+@test "build_service_account: identity scope needs gke mode" {
+  export IAM='{"ENABLED":"true","MODE":"irsa","IDENTITY":"scope"}'
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "1"
+  assert_contains "$output" "IAM.IDENTITY scope needs IAM.MODE gke"
+}
