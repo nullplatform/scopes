@@ -14,9 +14,10 @@ setup() {
 
   export CONTEXT='{
     "k8s_namespace": "apps",
-    "scope": {"id": 123},
+    "scope": {"id": 123, "capabilities": {"additional_ports": [{"port": 8081, "type": "HTTP"}]}},
+    "main_http_port": 8080,
     "names": {"stable_service": "checkout-api-production"},
-    "service_to_service": {"enabled": true, "ports": [8080, 8081]}
+    "service_to_service": {"enabled": true}
   }'
 
   kubectl() {
@@ -118,7 +119,7 @@ EOF
 }
 
 @test "cleanup_service_to_service: keeps the grpc route of a GRPC port and deletes its old http route" {
-  export CONTEXT=$(echo "$CONTEXT" | jq '.service_to_service.ports += [9090] | .service_to_service.grpc_ports = [9090]')
+  export CONTEXT=$(echo "$CONTEXT" | jq '.scope.capabilities.additional_ports += [{"port": 9090, "type": "GRPC"}]')
   export EXISTING_FIXTURE="Service/checkout-api-production HTTPRoute/checkout-api-production-http-8080 HTTPRoute/checkout-api-production-http-8081 HTTPRoute/checkout-api-production-grpc-9090 HTTPRoute/checkout-api-production-http-9090"
 
   run bash -c 'source "$SCRIPT"'
