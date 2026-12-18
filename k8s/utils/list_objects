@@ -1,0 +1,77 @@
+#!/bin/bash
+
+# Lists objects by label wherever scopes run.
+#
+# A ServiceAccount with cluster-wide permissions lists them in every namespace
+# with one call. One that only has permissions in namespaces labeled
+# nullplatform=true (see ensure_namespace_access) cannot, so it lists those
+# namespaces and then the objects in each one.
+#
+# Usage (source this file):
+#   k8s_list_objects <types> <label selector> [<kubectl output flags>...]
+# Prints what kubectl prints, one namespace after the other: with -o json, one
+# list per namespace. Returns 1, with the error in stderr, when a namespace
+# could hold objects that were not read, so "found nothing" can be trusted.
+
+if [[ "$(type -t ensure_k8s_namespace_access 2>/dev/null)" != "function" ]]; then
+  source "$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)/ensure_namespace_access"
+fi
+
+K8S_LIST_PARALLELISM="${K8S_LIST_PARALLELISM:-10}"
+
+_k8s_list_in_namespace() {
+  local namespace="$1" out="$2" types="$3" selector="$4"
+  shift 4
+  kubectl get "$types" -n "$namespace" -l "$selector" "$@" >"$out.out" 2>"$out.err" && return 0
+  grep -qi forbidden "$out.err" || return 1
+
+  # Labeled, but the ServiceAccount never worked in it
+  if ! (
+    unset -f np_scope_failure log
+    ensure_k8s_namespace_access "$namespace"
+  ) 2>"$out.err"; then
+    # A namespace that refuses the RoleBinding (the agent's, a reserved one, one
+    # being deleted) cannot hold scopes of this ServiceAccount
+    grep -qiE 'denied request|being terminated' "$out.err" || return 1
+    : >"$out.out"
+    return 0
+  fi
+  kubectl get "$types" -n "$namespace" -l "$selector" "$@" >"$out.out" 2>"$out.err"
+}
+
+k8s_list_objects() {
+  local types="$1" selector="$2" namespaces namespace dir status=0 running=0 i=0
+  shift 2
+  if [ -z "${NP_RBAC_CLUSTER_ROLE:-}" ] || [ -z "${NP_RBAC_SUBJECT:-}" ]; then
+    kubectl get "$types" -A -l "$selector" "$@"
+    return
+  fi
+
+  namespaces=$(kubectl get namespaces -l nullplatform=true \
+    -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}') || return 1
+  dir=$(mktemp -d)
+  while IFS= read -r namespace; do
+    # Scopes never run in the ServiceAccount's own namespace
+    [ -n "$namespace" ] && [ "$namespace" != "${NP_RBAC_SUBJECT%%:*}" ] || continue
+    i=$((i + 1))
+    { _k8s_list_in_namespace "$namespace" "$dir/$(printf '%06d' "$i")" "$types" "$selector" "$@" \
+      || touch "$dir/$(printf '%06d' "$i").failed"; } </dev/null &
+    running=$((running + 1))
+    if [ "$running" -ge "$K8S_LIST_PARALLELISM" ]; then
+      wait
+      running=0
+    fi
+  done <<< "$namespaces"
+  wait
+
+  for namespace in "$dir"/*.failed; do
+    [ -e "$namespace" ] || continue
+    cat "${namespace%.failed}.err" >&2
+    status=1
+  done
+  if [ "$status" -eq 0 ] && [ "$i" -gt 0 ]; then
+    cat "$dir"/*.out
+  fi
+  rm -rf "$dir"
+  return "$status"
+}

@@ -121,3 +121,19 @@ setup() {
   [ "$(echo "$output" | jq -r '.results[0].details.memory.requested')" = "0Mi" ]
   [ "$(echo "$output" | jq -r '.results[0].details.ip')" = "pending" ]
 }
+
+@test "instance/list: joins the pods of several namespaces, within the limit" {
+  export NP_RBAC_CLUSTER_ROLE=scopes-role NP_RBAC_SUBJECT=agents:worker LIMIT=3
+  kubectl() {
+    case "$*" in
+      "get namespaces "*) printf 'alpha\nbeta\n' ;;
+      *"-n alpha "*|*"-n beta "*)
+        jq -n --arg ns "$4" '{items: [1, 2 | {metadata: {name: "\($ns)-\(.)", namespace: $ns, labels: {}}, spec: {containers: []}, status: {}}]}' ;;
+      *) return 1 ;;
+    esac
+  }
+  export -f kubectl
+  run bash "$BATS_TEST_DIRNAME/../list"
+  [ "$status" -eq 0 ]
+  [ "$(echo "$output" | jq -c '[.results[].id]')" = '["alpha-1","alpha-2","beta-1"]' ]
+}

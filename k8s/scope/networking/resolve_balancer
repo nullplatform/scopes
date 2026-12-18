@@ -35,7 +35,7 @@ _RESOLVE_BALANCER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Assumes true when the ingresses cannot be read.
 alb_is_provisioning() {
   local alb_name="$1" ingresses timeout fresh
-  if ! ingresses=$(kubectl get ingress -A -l "nullplatform-autocreate=true,alb_name=$alb_name" -o json 2>/dev/null); then
+  if ! ingresses=$(k8s_list_objects ingress "nullplatform-autocreate=true,alb_name=$alb_name" -o json 2>/dev/null); then
     log warn "⚠️  Could not list ingresses to check whether ALB '$alb_name' is being provisioned; assuming it is" >&2
     return 0
   fi
@@ -47,8 +47,8 @@ alb_is_provisioning() {
   )
   [[ "$timeout" =~ ^[0-9]+$ ]] || timeout=300
 
-  if ! fresh=$(echo "$ingresses" | jq --argjson max_age "$((timeout + 60))" '
-    [.items[] | select(now - (.metadata.creationTimestamp | fromdateiso8601) < $max_age)] | length' 2>/dev/null) \
+  if ! fresh=$(echo "$ingresses" | jq -s --argjson max_age "$((timeout + 60))" '
+    [.[].items[] | select(now - (.metadata.creationTimestamp | fromdateiso8601) < $max_age)] | length' 2>/dev/null) \
     || ! [[ "$fresh" =~ ^[0-9]+$ ]]; then
     log warn "⚠️  Could not read ingresses to check whether ALB '$alb_name' is being provisioned; assuming it is" >&2
     return 0
