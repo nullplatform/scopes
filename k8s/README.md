@@ -82,6 +82,15 @@ and `NP_RBAC_SUBJECT`; do not set them by hand. With them:
 Overrides that read or write another namespace must call `ensure_k8s_namespace_access <namespace>` first, and use
 `k8s_list_objects` instead of `kubectl get -A`.
 
+| Variable | Set by | Purpose |
+|----------|--------|---------|
+| `NP_RBAC_CLUSTER_ROLE` | agent chart | ClusterRole the ServiceAccount binds to itself in each labeled namespace; also the RoleBinding's name. Turns the mode on |
+| `NP_RBAC_SUBJECT` | agent chart | The ServiceAccount, as `<namespace>:<name>`: the RoleBinding's only subject |
+| `NP_RBAC_PROBE` | agent chart, with custom rules | `<verb> <resource>[.<group>]` used to check access in a namespace. Default `list secrets`, granted by the scopes rules and never cluster-wide |
+| `NP_RBAC_REQUIRED_CHECKS` | optional | Access checks in a row that must pass before a new RoleBinding counts as working. Default `5` |
+| `NP_RBAC_WAIT_SECONDS` | optional | Seconds to wait for those checks before failing. Default `60` |
+| `K8S_LIST_PARALLELISM` | optional | Labeled namespaces queried at a time by `k8s_list_objects`. Default `10` |
+
 ### Networking
 
 #### General

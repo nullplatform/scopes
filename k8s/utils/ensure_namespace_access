@@ -13,7 +13,9 @@
 # Without them the permissions do not depend on this and nothing is done.
 #
 # A new RoleBinding reaches each API server at its own pace, so access counts
-# only after several checks in a row, each one over a new connection.
+# only after several checks in a row, each one over a new connection. Optional:
+#   NP_RBAC_REQUIRED_CHECKS - checks in a row that must pass (default 5)
+#   NP_RBAC_WAIT_SECONDS    - how long to wait for them before failing (default 60)
 #
 # Usage (source this file): ensure_k8s_namespace_access <namespace>
 # Returns 0 with access, or when the namespace does not exist yet, and 1 without.
