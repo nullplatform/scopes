@@ -1,69 +1,13 @@
 #!/bin/bash
-
-SCOPE_ID=$(echo "$CONTEXT" | jq -r '.arguments.scope_id // empty')
-
-if [[ -z "$DATADOG_API_KEY" ]] || [[ -z "$DATADOG_APP_KEY" ]]; then
-  NRN=$(np scope read --id "$SCOPE_ID" --format json | jq -r .nrn)
-  
-  PROVIDERS=$(np provider list --categories metrics --nrn "$NRN" --format json)
-  
-
-  DATADOG_API_KEY=${DATADOG_API_KEY:-$(echo "$PROVIDERS" | jq -r '.results[0].attributes.credentials.api_key // empty')}
-  DATADOG_APP_KEY=${DATADOG_APP_KEY:-$(echo "$PROVIDERS" | jq -r '.results[0].attributes.credentials.app_key // empty')}
-  DATADOG_SITE=${DATADOG_SITE:-$(echo "$PROVIDERS" | jq -r '.results[0].attributes.settings.site // "datadoghq.com"')}
-
-else
-  DATADOG_SITE=${DATADOG_SITE:-"datadoghq.com"}
-fi
-
-if [[ -z "$DATADOG_API_KEY" ]]; then
-  echo "There is no Datadog provider configured. Please configure Datadog in Platform settings and try again." >&2
-  exit 1
-fi
-
-if [[ -z "$DATADOG_APP_KEY" ]]; then
-  echo "Datadog App Key is required. Please configure App Key in Platform settings and try again." >&2
-  exit 1
-fi
-
-while IFS= read -r -d "" key && IFS= read -r -d "" value; do
-  case "$key" in
-    METRIC|METRIC_NAME|START_TIME|END_TIME|PERIOD|INTERVAL|TIME_RANGE|GROUP_BY|APPLICATION_ID|DEPLOYMENT_ID|SCOPE_ID)
-      export "$key=$value"
-      ;;
-  esac
-done < <(echo "$CONTEXT" | jq -j '.arguments // {} | to_entries[] |
-  (.key | ascii_upcase), "\u0000",
-  (.value | if type == "array" then map(tostring) | join(",") else tostring end), "\u0000"')
-
-require_metric_argument_format() {
-  local name="$1" pattern="$2" value="${!1}"
-  if [[ -n "$value" && ! "$value" =~ $pattern ]]; then
-    echo "Invalid metric argument $name: '$value'" >&2
-    exit 1
-  fi
-}
-
-require_metric_argument_format METRIC '^[A-Za-z0-9_.:-]+$'
-require_metric_argument_format METRIC_NAME '^[A-Za-z0-9_.:-]+$'
-require_metric_argument_format GROUP_BY '^[A-Za-z0-9_.,-]+$'
-require_metric_argument_format PERIOD '^[0-9]+$'
-require_metric_argument_format INTERVAL '^[0-9]+[smhd]$'
-require_metric_argument_format TIME_RANGE '^[0-9]+[smhd]$'
-require_metric_argument_format START_TIME '^[0-9][0-9T:.Z+-]*$'
-require_metric_argument_format END_TIME '^[0-9][0-9T:.Z+-]*$'
-require_metric_argument_format APPLICATION_ID '^[A-Za-z0-9_-]+$'
-require_metric_argument_format DEPLOYMENT_ID '^[A-Za-z0-9_-]+$'
-require_metric_argument_format SCOPE_ID '^[A-Za-z0-9_-]+$'
-
-
-if [[ -n "$METRIC" ]]; then
-  export METRIC_NAME="$METRIC"
-fi
-
-export DATADOG_API_KEY
-export DATADOG_APP_KEY
-export DATADOG_SITE
-export SCOPE_ID
-export SERVICE_NAME
-export ENVIRONMENT
+# Compatibility overlay for legacy channels that still pass
+# --overrides-path=<scopes checkout>/datadog: forces the Datadog source and
+# runs the base build_context, which otherwise picks the source from the
+# organization's metrics provider. Exported here, not through the step's
+# configuration, so the value outlives this step the way the base step's
+# exports do.
+export METRICS_SOURCE=datadog
+# The channel passes --service-path=<checkout>/k8s; a bare run of this overlay
+# (tests, a local shell) falls back to the k8s directory next to it.
+export SERVICE_PATH="${SERVICE_PATH:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../k8s" && pwd)}"
+# shellcheck source=/dev/null
+. "$SERVICE_PATH/metric/build_context"
