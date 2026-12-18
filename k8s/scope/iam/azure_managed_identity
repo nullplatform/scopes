@@ -92,18 +92,21 @@ _azure_mi_call_failed() {
     "Check that the agent can reach management.azure.com and that IAM.AZURE points to an existing resource group"
 }
 
-# _azure_mi_owned_by <identity json> <application id> <environment>
+# _azure_mi_owned_by <identity json> <application id> <owner tag> <owner value>
+# The owner tag is environment for the identity shared by an application in an
+# environment, scope_id for a scope's own (IAM.IDENTITY scope).
 _azure_mi_owned_by() {
   local tags
-  tags=$(printf '%s' "$1" | jq -r '[.tags.application_id // "", .tags.environment // ""] | join(" ")')
-  [[ "$tags" == "$2 $3" ]]
+  tags=$(printf '%s' "$1" | jq -r --arg k "$3" '[.tags.application_id // "", .tags[$k] // ""] | join(" ")')
+  [[ "$tags" == "$2 $4" ]]
 }
 
-# azure_mi_ensure <name> <application id> <environment> <tags json>
+# azure_mi_ensure <name> <application id> <owner tag> <owner value> <tags json>
 # Creates the managed identity, or reuses the one of the same application and
-# environment. Sets AZURE_MI_CLIENT_ID and AZURE_MI_PRINCIPAL_ID.
+# owner (environment, or scope_id with IAM.IDENTITY scope). Sets
+# AZURE_MI_CLIENT_ID and AZURE_MI_PRINCIPAL_ID.
 azure_mi_ensure() {
-  local name="$1" application_id="$2" environment="$3" tags="$4" path location body
+  local name="$1" application_id="$2" owner_key="$3" owner="$4" tags="$5" path location body
 
   path="$(azure_mi_path "$name")?api-version=$AZURE_MI_API_VERSION"
   log debug "🔍 Looking for managed identity '$name' in resource group '$AZURE_MI_RESOURCE_GROUP'"
@@ -111,13 +114,17 @@ azure_mi_ensure() {
 
   case "$AZURE_ARM_STATUS" in
     200)
-      if ! _azure_mi_owned_by "$AZURE_ARM_BODY" "$application_id" "$environment"; then
-        _azure_mi_fail error "Managed identity '$name' already exists with application_id/environment tags that are not '$application_id $environment'" \
-          "It was created outside nullplatform or for another application or environment" \
+      if ! _azure_mi_owned_by "$AZURE_ARM_BODY" "$application_id" "$owner_key" "$owner"; then
+        _azure_mi_fail error "Managed identity '$name' already exists with application_id/$owner_key tags that are not '$application_id $owner'" \
+          "It was created outside nullplatform or for another application, environment or scope" \
           "Delete or retag it only if it is not in use, then retry"
         return 1
       fi
-      log debug "📋 Managed identity '$name' belongs to application $application_id in environment '$environment'"
+      if [[ "$owner_key" == "environment" ]]; then
+        log debug "📋 Managed identity '$name' belongs to application $application_id in environment '$owner'"
+      else
+        log debug "📋 Managed identity '$name' belongs to scope $owner of application $application_id"
+      fi
       ;;
     404)
       location="$AZURE_MI_LOCATION"
@@ -203,14 +210,18 @@ azure_mi_client_id() {
     return 1
   fi
   AZURE_MI_CLIENT_ID=$(printf '%s' "$AZURE_ARM_BODY" | jq -r '.properties.clientId // empty')
+  # shellcheck disable=SC2034  # for the callers: the principal services grant roles to
+  AZURE_MI_PRINCIPAL_ID=$(printf '%s' "$AZURE_ARM_BODY" | jq -r '.properties.principalId // empty')
+  # shellcheck disable=SC2034  # for the callers
+  AZURE_MI_RESOURCE_ID=$(printf '%s' "$AZURE_ARM_BODY" | jq -r '.id // empty')
 }
 
-# azure_mi_delete <name> <namespace> <application id> <environment>
+# azure_mi_delete <name> <namespace> <application id> <owner tag> <owner value>
 # Removes this cluster's federated credential, then the managed identity once
 # no credential is left. Never fails: what cannot be deleted is kept with a
 # warning, as the service account is.
 azure_mi_delete() {
-  local name="$1" namespace="$2" application_id="$3" environment="$4" path credential remaining
+  local name="$1" namespace="$2" application_id="$3" owner_key="$4" owner="$5" path credential remaining
 
   path="$(azure_mi_path "$name")"
   azure_arm_call GET "$path?api-version=$AZURE_MI_API_VERSION" ||
@@ -226,8 +237,8 @@ azure_mi_delete() {
       return 0
       ;;
   esac
-  if ! _azure_mi_owned_by "$AZURE_ARM_BODY" "$application_id" "$environment"; then
-    log warn "⚠️  Keeping managed identity '$name': its application_id/environment tags are not '$application_id $environment'"
+  if ! _azure_mi_owned_by "$AZURE_ARM_BODY" "$application_id" "$owner_key" "$owner"; then
+    log warn "⚠️  Keeping managed identity '$name': its application_id/$owner_key tags are not '$application_id $owner'"
     return 0
   fi
 

@@ -390,3 +390,110 @@ assert_not_contains() {
   assert_contains "$output" "action:apply"
   assert_contains "$output" "a failing command did not stop the next step"
 }
+
+# =============================================================================
+# IAM.IDENTITY scope: a service account and managed identity per scope
+# =============================================================================
+
+scope_identity_setup() {
+  export IAM='{"ENABLED":"true","MODE":"azure","IDENTITY":"scope","AZURE":{"SUBSCRIPTION_ID":"sub-0","RESOURCE_GROUP":"rg-identities"}}'
+  export SCOPE_MI_RE='/userAssignedIdentities/np-scope-123\?'
+  export SCOPE_CREDENTIAL_RE='/userAssignedIdentities/np-scope-123/federatedIdentityCredentials/np-[0-9a-f]{24}\?'
+  export SCOPE_CREDENTIALS_RE='/userAssignedIdentities/np-scope-123/federatedIdentityCredentials\?'
+  export SCOPE_OWNED_MI='{"name":"np-scope-123","tags":{"application_id":"42","scope_id":"123"},"properties":{"clientId":"client-9","principalId":"principal-9"}}'
+}
+
+@test "create_role: azure with identity scope creates the scope's own managed identity, tagged with its scope" {
+  scope_identity_setup
+  azure_mock_route GET '/resourcegroups/rg-identities\?' 200 '{"location":"eastus"}'
+  azure_mock_route PUT "$SCOPE_MI_RE" 201 '{"properties":{"clientId":"client-9","principalId":"principal-9"}}'
+  azure_mock_route PUT "$SCOPE_CREDENTIAL_RE" 201 '{}'
+
+  run bash -c 'source "$CREATE_ROLE"'
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "✅ Managed identity 'np-scope-123' created"
+  identity=$(azure_mock_calls | grep '^PUT [^ ]*/userAssignedIdentities/np-scope-123?' | cut -d' ' -f3-)
+  assert_equal "$(echo "$identity" | jq -c '.tags | {application_id, scope_id, scope, environment, service_account}')" \
+    '{"application_id":"42","scope_id":"123","scope":"test-scope","environment":"production","service_account":"np-scope-123"}'
+  credential=$(azure_mock_calls | grep -E "^PUT [^ ]*np-scope-123/federatedIdentityCredentials/np-[0-9a-f]{24}\?" | cut -d' ' -f3-)
+  assert_equal "$(echo "$credential" | jq -r .properties.subject)" "system:serviceaccount:apps:np-scope-123"
+}
+
+@test "create_role: azure with identity scope does not need the environment dimension" {
+  scope_identity_setup
+  CONTEXT=$(echo "$CONTEXT" | jq '.scope.dimensions = {}')
+  azure_mock_route GET "$SCOPE_MI_RE" 200 "$SCOPE_OWNED_MI"
+  azure_mock_route PUT "$SCOPE_CREDENTIAL_RE" 200 '{}'
+
+  run bash -c 'source "$CREATE_ROLE"'
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "📋 Managed identity 'np-scope-123' belongs to scope 123 of application 42"
+}
+
+@test "create_role: azure with identity scope refuses a managed identity of another scope" {
+  scope_identity_setup
+  azure_mock_route GET "$SCOPE_MI_RE" 200 '{"tags":{"application_id":"42","scope_id":"999"},"properties":{"clientId":"client-9"}}'
+
+  run bash -c 'source "$CREATE_ROLE"'
+
+  assert_equal "$status" "1"
+  assert_contains "$output" "Managed identity 'np-scope-123' already exists with application_id/scope_id tags that are not '42 123'"
+  assert_not_contains "$(azure_mock_calls)" "federatedIdentityCredentials"
+}
+
+@test "build_service_account: azure with identity scope annotates the scope's service account with its managed identity" {
+  scope_identity_setup
+  azure_mock_route GET "$SCOPE_MI_RE" 200 "$SCOPE_OWNED_MI"
+
+  run bash -c 'source "$BUILD_SERVICE_ACCOUNT"'
+
+  assert_equal "$status" "0"
+  rendered="$OUTPUT_DIR/service_account-$SCOPE_ID.yaml"
+  assert_contains "$(cat "$rendered")" "name: np-scope-123"
+  assert_contains "$(cat "$rendered")" 'azure.workload.identity/client-id: "client-9"'
+  assert_contains "$(cat "$rendered")" 'scope_id: "123"'
+}
+
+@test "delete_role: azure with identity scope deletes the scope's managed identity once its service account is gone" {
+  scope_identity_setup
+  azure_mock_route GET "$SCOPE_MI_RE" 200 "$SCOPE_OWNED_MI"
+  azure_mock_route DELETE "$SCOPE_CREDENTIAL_RE" 200 ''
+  azure_mock_route GET "$SCOPE_CREDENTIALS_RE" 200 '{"value":[]}'
+  azure_mock_route DELETE "$SCOPE_MI_RE" 200 ''
+
+  run bash -c 'source "$DELETE_ROLE"'
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "✅ Managed identity 'np-scope-123' deleted"
+}
+
+@test "delete_role: azure with identity scope keeps a managed identity of another scope" {
+  scope_identity_setup
+  azure_mock_route GET "$SCOPE_MI_RE" 200 '{"tags":{"application_id":"42","scope_id":"999"}}'
+
+  run bash -c 'source "$DELETE_ROLE"'
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "Keeping managed identity 'np-scope-123': its application_id/scope_id tags are not '42 123'"
+  assert_not_contains "$(azure_mock_calls)" "DELETE"
+}
+
+@test "build_service_account: azure with identity scope deletes the scope's service account without asking for other scopes" {
+  scope_identity_setup
+  export ACTION="delete"
+  np() { echo "np should not be called" >&2; return 1; }
+  kubectl() {
+    case "$*" in
+      "get serviceaccount np-scope-123 -n apps"*) echo '{"metadata":{"labels":{"application_id":"42","scope_id":"123"}}}' ;;
+    esac
+  }
+  export -f np kubectl
+
+  run bash -c 'source "$BUILD_SERVICE_ACCOUNT"'
+
+  assert_equal "$status" "0"
+  assert_not_contains "$output" "np should not be called"
+  assert_contains "$(cat "$OUTPUT_DIR/service_account-$SCOPE_ID.yaml")" "name: np-scope-123"
+}
