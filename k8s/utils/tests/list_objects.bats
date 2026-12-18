@@ -11,7 +11,7 @@ setup() {
   export STATE="$BATS_TEST_TMPDIR/state" FAILURE_LOG="$BATS_TEST_TMPDIR/failure.log"
   mkdir -p "$STATE/bound"
   : > "$STATE/log"; : > "$FAILURE_LOG"
-  export NP_RBAC_CLUSTER_ROLE=scopes-role NP_RBAC_SUBJECT=agents:worker NP_RBAC_REQUIRED_CHECKS=1
+  export NP_RBAC_CLUSTER_ROLE=scopes-role NP_RBAC_SUBJECT=agents:worker
   export MOCK_NAMESPACES="alpha beta"   # labeled namespaces
   export MOCK_BIND_ERROR="" MOCK_LIST_ERROR="" MOCK_NAMESPACES_ERROR=""
   touch "$STATE/bound/alpha" "$STATE/bound/beta"
@@ -34,9 +34,9 @@ setup() {
         echo "pod-in-$ns" ;;
       "auth can-i list secrets -n "*) [ -e "$STATE/bound/$6" ] ;;
       "get namespace "*) printf '%s/true' "$3" ;;
-      "create rolebinding "*)
+      "create -n "*)
         [ -z "$MOCK_BIND_ERROR" ] || { echo "$MOCK_BIND_ERROR" >&2; return 1; }
-        touch "$STATE/bound/$5" ;;
+        touch "$STATE/bound/$3" ;;
       *) echo "unexpected kubectl $*" >&2; return 1 ;;
     esac
   }
@@ -135,12 +135,4 @@ pod-in-beta"
   run k8s_list_objects pods app=x -o name
   assert_equal "$status" "0"
   assert_equal "$output" "pod-in-alpha"
-}
-
-@test "list_objects: an invalid K8S_LIST_PARALLELISM falls back to the default" {
-  K8S_LIST_PARALLELISM=abc source "$BATS_TEST_DIRNAME/../list_objects"
-  assert_equal "$K8S_LIST_PARALLELISM" "10"
-  run k8s_list_objects pods app=x -o name
-  assert_equal "$status" "0"
-  assert_equal "$output" "$(printf 'pod-in-alpha\npod-in-beta')"
 }

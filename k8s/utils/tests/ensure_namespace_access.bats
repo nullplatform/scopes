@@ -16,6 +16,7 @@ setup() {
   export -f sleep
 
   export KUBECTL_LOG="$BATS_TEST_TMPDIR/kubectl.log" FAILURE_LOG="$BATS_TEST_TMPDIR/failure.log"
+  export MANIFEST="$BATS_TEST_TMPDIR/rolebinding.yaml"
   : > "$KUBECTL_LOG"; : > "$FAILURE_LOG"
   export NP_RBAC_CLUSTER_ROLE=scopes-role NP_RBAC_SUBJECT=agents:worker
 
@@ -36,7 +37,8 @@ setup() {
       "get namespace apps --ignore-not-found "*)
         [ -z "${MOCK_NAMESPACE_WARNING:-}" ] || echo "$MOCK_NAMESPACE_WARNING" >&2
         printf '%s' "$MOCK_NAMESPACE" ;;
-      "create rolebinding "*)
+      "create -n apps -f -")
+        cat > "$MANIFEST"
         [ -z "$MOCK_CREATE_ERROR" ] || { echo "$MOCK_CREATE_ERROR" >&2; return 1; } ;;
       *) echo "unexpected kubectl $*" >&2; return 1 ;;
     esac
@@ -64,7 +66,13 @@ checks() { grep -c "^auth can-i" "$KUBECTL_LOG"; }
 @test "ensure_namespace_access: binds its own role to itself" {
   run ensure_k8s_namespace_access apps
   assert_equal "$status" "0"
-  assert_contains "$(cat "$KUBECTL_LOG")" "create rolebinding scopes-role -n apps --clusterrole=scopes-role --serviceaccount=agents:worker"
+  assert_contains "$(cat "$KUBECTL_LOG")" "create -n apps -f -"
+  assert_equal "$(grep -c 'name: scopes-role$' "$MANIFEST")" "2"
+  assert_contains "$(cat "$MANIFEST")" "kind: ClusterRole"
+  assert_contains "$(cat "$MANIFEST")" "    namespace: agents
+    name: worker"
+  assert_contains "$(cat "$MANIFEST")" 'nullplatform.com/namespace-access: "true"'
+  assert_equal "$(grep -c 'kind: ServiceAccount' "$MANIFEST")" "1"
 }
 
 @test "ensure_namespace_access: needs several checks in a row" {
@@ -109,7 +117,7 @@ refute_create() { ! grep -q "^create" "$KUBECTL_LOG"; }
 
 @test "ensure_namespace_access: fails when access never arrives" {
   MOCK_ACCESS="no"
-  NP_RBAC_WAIT_SECONDS=5
+  K8S_ACCESS_WAIT_SECONDS=5
   run ensure_k8s_namespace_access apps
   assert_equal "$status" "1"
   assert_contains "$output" "No access to namespace 'apps' 5s after creating its RoleBinding"
@@ -124,29 +132,10 @@ refute_create() { ! grep -q "^create" "$KUBECTL_LOG"; }
   assert_equal "$output" ""
 }
 
-@test "ensure_namespace_access: checks access with NP_RBAC_PROBE when the chart sets it" {
-  NP_RBAC_PROBE="get statefulsets.apps"
-  MOCK_ACCESS="yes"
-  kubectl() {
-    echo "$*" >> "$KUBECTL_LOG"
-    [ "$*" = "auth can-i get statefulsets.apps -n apps" ]
-  }
-  run ensure_k8s_namespace_access apps
-  assert_equal "$status" "0"
-  assert_equal "$(cat "$KUBECTL_LOG")" "auth can-i get statefulsets.apps -n apps"
-}
-
-@test "ensure_namespace_access: invalid wait settings fall back to the defaults" {
-  NP_RBAC_WAIT_SECONDS=soon NP_RBAC_REQUIRED_CHECKS=0
-  source "$BATS_TEST_DIRNAME/../ensure_namespace_access"
-  assert_equal "$NP_RBAC_WAIT_SECONDS" "60"
-  assert_equal "$NP_RBAC_REQUIRED_CHECKS" "5"
-}
-
 @test "ensure_namespace_access: kubectl warnings do not hide the label" {
   export MOCK_NAMESPACE_WARNING="E1218 memcache.go:265] couldn't get current server API group list"
   run ensure_k8s_namespace_access apps
   assert_equal "$status" "0"
-  assert_equal "$(grep -c '^create rolebinding' "$KUBECTL_LOG")" "1"
+  assert_equal "$(grep -c '^create -n apps' "$KUBECTL_LOG")" "1"
   assert_equal "$(cat "$FAILURE_LOG")" ""
 }

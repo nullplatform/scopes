@@ -7,21 +7,19 @@
 # sets:
 #   NP_RBAC_CLUSTER_ROLE - ClusterRole to bind; also the RoleBinding's name
 #   NP_RBAC_SUBJECT      - the ServiceAccount, as <namespace>:<name>
-#   NP_RBAC_PROBE        - optional "<verb> <resource>" that the ClusterRole
-#                          grants and nothing grants cluster-wide; default
-#                          "list secrets", from the nullplatform/scopes rules
 # Without them the permissions do not depend on this and nothing is done.
 #
+# The RoleBinding carries the label nullplatform.com/namespace-access=true, so
+# the ones created this way can be listed and deleted together.
+#
 # A new RoleBinding reaches each API server at its own pace, so access counts
-# only after several checks in a row, each one over a new connection. Optional:
-#   NP_RBAC_REQUIRED_CHECKS - checks in a row that must pass (default 5)
-#   NP_RBAC_WAIT_SECONDS    - how long to wait for them before failing (default 60)
+# only after several checks in a row, each one over a new connection.
 #
 # Usage (source this file): ensure_k8s_namespace_access <namespace>
 # Returns 0 with access, or when the namespace does not exist yet, and 1 without.
 
-[[ "${NP_RBAC_WAIT_SECONDS:-}" =~ ^[0-9]+$ ]] || NP_RBAC_WAIT_SECONDS=60
-[[ "${NP_RBAC_REQUIRED_CHECKS:-}" =~ ^[1-9][0-9]*$ ]] || NP_RBAC_REQUIRED_CHECKS=5
+K8S_ACCESS_REQUIRED_CHECKS=5
+K8S_ACCESS_WAIT_SECONDS=60
 
 # Read actions (logs) run without the logging step, and their output is the
 # answer: there, messages go to stderr
@@ -41,9 +39,26 @@ _k8s_access_failure() {
 
 # Only the ClusterRole, never granted cluster-wide, allows this
 _k8s_has_namespace_access() {
-  local probe
-  read -r -a probe <<< "${NP_RBAC_PROBE:-list secrets}"
-  kubectl auth can-i "${probe[@]:0:2}" -n "$1" >/dev/null 2>&1
+  kubectl auth can-i list secrets -n "$1" >/dev/null 2>&1
+}
+
+_k8s_access_role_binding() {
+  cat <<EOF
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: $NP_RBAC_CLUSTER_ROLE
+  labels:
+    nullplatform.com/namespace-access: "true"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: $NP_RBAC_CLUSTER_ROLE
+subjects:
+  - kind: ServiceAccount
+    namespace: ${NP_RBAC_SUBJECT%%:*}
+    name: ${NP_RBAC_SUBJECT#*:}
+EOF
 }
 
 ensure_k8s_namespace_access() {
@@ -71,8 +86,7 @@ ensure_k8s_namespace_access() {
   fi
 
   _k8s_access_log debug "📝 Granting access to namespace '$namespace'..."
-  if ! error=$(kubectl create rolebinding "$NP_RBAC_CLUSTER_ROLE" -n "$namespace" \
-    --clusterrole="$NP_RBAC_CLUSTER_ROLE" --serviceaccount="$NP_RBAC_SUBJECT" 2>&1) \
+  if ! error=$(_k8s_access_role_binding | kubectl create -n "$namespace" -f - 2>&1) \
     && [[ "$error" != *AlreadyExists* && "$error" != *"already exists"* ]]; then
     _k8s_access_failure NamespaceAccessDenied
     _k8s_access_log error "❌ Could not grant access to namespace '$namespace': $error"
@@ -83,8 +97,8 @@ ensure_k8s_namespace_access() {
     return 1
   fi
 
-  deadline=$((SECONDS + NP_RBAC_WAIT_SECONDS))
-  while [ "$passed" -lt "$NP_RBAC_REQUIRED_CHECKS" ]; do
+  deadline=$((SECONDS + K8S_ACCESS_WAIT_SECONDS))
+  while [ "$passed" -lt "$K8S_ACCESS_REQUIRED_CHECKS" ]; do
     if _k8s_has_namespace_access "$namespace"; then
       passed=$((passed + 1))
       continue
@@ -92,7 +106,7 @@ ensure_k8s_namespace_access() {
     passed=0
     if [ "$SECONDS" -ge "$deadline" ]; then
       _k8s_access_failure NamespaceAccessTimeout
-      _k8s_access_log error "❌ No access to namespace '$namespace' ${NP_RBAC_WAIT_SECONDS}s after creating its RoleBinding"
+      _k8s_access_log error "❌ No access to namespace '$namespace' ${K8S_ACCESS_WAIT_SECONDS}s after creating its RoleBinding"
       _k8s_access_log error "🔧 How to fix:"
       _k8s_access_log error "   • Check that RoleBinding '$NP_RBAC_CLUSTER_ROLE' grants that ClusterRole to $NP_RBAC_SUBJECT: kubectl describe rolebinding $NP_RBAC_CLUSTER_ROLE -n $namespace"
       _k8s_access_log error "   • If it does not, delete it and retry"

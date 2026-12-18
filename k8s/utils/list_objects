@@ -13,14 +13,13 @@
 # list per namespace, and nothing when no namespace can hold scopes. Returns 1,
 # with the error in stderr, when a namespace could hold objects that were not
 # read, so "found nothing" (status 0, maybe no output) can be trusted.
-# K8S_LIST_PARALLELISM (optional, default 10): namespaces queried at a time.
 
 if [[ "$(type -t ensure_k8s_namespace_access 2>/dev/null)" != "function" ]]; then
   source "$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)/ensure_namespace_access"
 fi
 
-K8S_LIST_PARALLELISM="${K8S_LIST_PARALLELISM:-10}"
-[[ "$K8S_LIST_PARALLELISM" =~ ^[1-9][0-9]*$ ]] || K8S_LIST_PARALLELISM=10
+# Namespaces queried at a time
+K8S_LIST_PARALLELISM=10
 
 _k8s_list_in_namespace() {
   local namespace="$1" out="$2" types="$3" selector="$4"

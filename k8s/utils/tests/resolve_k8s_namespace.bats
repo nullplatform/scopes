@@ -538,9 +538,9 @@ labeled_mode() {
           [ "${entry%%=*}" = "$3" ] && printf '%s/%s' "$3" "${entry#*=}"
         done
         return 0 ;;
-      "create rolebinding scopes-role -n "*)
+      "create -n "*" -f -")
         [ -z "$MOCK_RB_ERROR" ] || { echo "$MOCK_RB_ERROR" >&2; return 1; }
-        echo "$5" >> "$ACCESS_FILE" ;;
+        echo "$3" >> "$ACCESS_FILE" ;;
       *) echo "unexpected kubectl $*" >&2; return 1 ;;
     esac
   }
@@ -554,7 +554,7 @@ labeled_mode() {
   resolve_k8s_namespace "apps"
 
   assert_equal "$K8S_NAMESPACE" "apps"
-  assert_contains "$(cat "$KUBECTL_LOG")" "create rolebinding scopes-role -n apps --clusterrole=scopes-role --serviceaccount=agents:worker"
+  assert_contains "$(cat "$KUBECTL_LOG")" "create -n apps -f -"
 }
 
 @test "resolve_k8s_namespace (labeled): an existing scope is found in a labeled namespace and bound there" {
@@ -576,7 +576,7 @@ labeled_mode() {
 
   assert_equal "$status" "1"
   assert_equal "$(cat "$FAILURE_LOG")" "NamespaceNotManaged"
-  [ -z "$(grep -F "create rolebinding" "$KUBECTL_LOG")" ]
+  [ -z "$(grep -F "create -n" "$KUBECTL_LOG")" ]
 }
 
 @test "resolve_k8s_namespace (labeled): fails when the RoleBinding is refused" {
