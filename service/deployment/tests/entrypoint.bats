@@ -473,3 +473,43 @@ lease_held_then_released() {
   [ "$status" -eq 0 ]
   grep -qxF -- "$service_path/deployment/workflows/initial.yaml" "$BATS_TEST_TMPDIR/np.args"
 }
+
+# =============================================================================
+# Deploy lock namespace access
+# =============================================================================
+
+@test "deployment entrypoint: fails without running the workflow when the deploy lock namespace is not accessible" {
+  mock_np
+  kubectl() { return 0; }
+  export -f kubectl
+  mkdir -p "$SERVICE_PATH/utils"
+  cat > "$SERVICE_PATH/deployment/deployment_lock" <<'L'
+deployment_lock_applies() { return 0; }
+deployment_lock_namespace() { echo apps; }
+deployment_lock_try_acquire() { echo "lock acquired"; return 0; }
+L
+  echo 'ensure_k8s_namespace_access() { return 1; }' > "$SERVICE_PATH/utils/ensure_namespace_access"
+  export SERVICE_ACTION="start-initial"
+  run bash "$PROJECT_ROOT/service/deployment/entrypoint"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"No access to namespace apps"* ]]
+  [[ "$output" != *"lock acquired"* ]]
+  assert_equal "$NP_EXECUTED_CMD" ""
+}
+
+@test "deployment entrypoint: takes the deploy lock when the namespace is accessible" {
+  mock_np
+  kubectl() { return 0; }
+  export -f kubectl
+  mkdir -p "$SERVICE_PATH/utils"
+  cat > "$SERVICE_PATH/deployment/deployment_lock" <<'L'
+deployment_lock_applies() { return 0; }
+deployment_lock_namespace() { echo apps; }
+deployment_lock_try_acquire() { echo "lock acquired"; return 0; }
+deployment_lock_release() { :; }
+L
+  echo 'ensure_k8s_namespace_access() { return 0; }' > "$SERVICE_PATH/utils/ensure_namespace_access"
+  export SERVICE_ACTION="start-initial"
+  run bash "$PROJECT_ROOT/service/deployment/entrypoint"
+  [[ "$output" == *"lock acquired"* ]]
+}

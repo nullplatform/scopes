@@ -510,3 +510,81 @@ assert_no_namespace_read() {
   [ "$status" -eq 0 ]
   [ ! -s "$KUBECTL_LOG" ]
 }
+
+# =============================================================================
+# scope: labeled - the ServiceAccount has the scopes permissions only in the
+# labeled namespaces it binds itself in
+# =============================================================================
+labeled_mode() {
+  export NP_RBAC_CLUSTER_ROLE=scopes-role NP_RBAC_SUBJECT=agents:worker
+  export ACCESS_FILE="$BATS_TEST_TMPDIR/access" MOCK_RB_ERROR=""
+  : > "$ACCESS_FILE"
+  sleep() { SECONDS=$((SECONDS + $1)); }
+  export -f sleep
+  kubectl() {
+    echo "$*" >> "$KUBECTL_LOG"
+    case "$*" in
+      "auth can-i list secrets -n "*) grep -qx "$6" "$ACCESS_FILE" ;;
+      "get namespaces -l nullplatform=true "*)
+        local entry
+        for entry in $MOCK_NAMESPACES; do [ "${entry#*=}" = true ] && echo "${entry%%=*}"; done
+        return 0 ;;
+      "get deployments,services,cronjobs,jobs -n "*)
+        grep -qx "$4" "$ACCESS_FILE" || { echo "forbidden" >&2; return 1; }
+        printf '%b' "$MOCK_SCOPE_NS" | grep -x "$4" || true ;;
+      "get namespace "*" --ignore-not-found "*)
+        local entry
+        for entry in $MOCK_NAMESPACES; do
+          [ "${entry%%=*}" = "$3" ] && printf '%s/%s' "$3" "${entry#*=}"
+        done
+        return 0 ;;
+      "create -n "*" -f -")
+        [ -z "$MOCK_RB_ERROR" ] || { echo "$MOCK_RB_ERROR" >&2; return 1; }
+        echo "$3" >> "$ACCESS_FILE" ;;
+      *) echo "unexpected kubectl $*" >&2; return 1 ;;
+    esac
+  }
+  export -f kubectl
+}
+
+@test "resolve_k8s_namespace (labeled): a new scope binds itself in the labeled configured namespace" {
+  labeled_mode
+  export MOCK_NAMESPACES="apps=true"
+
+  resolve_k8s_namespace "apps"
+
+  assert_equal "$K8S_NAMESPACE" "apps"
+  assert_contains "$(cat "$KUBECTL_LOG")" "create -n apps -f -"
+}
+
+@test "resolve_k8s_namespace (labeled): an existing scope is found in a labeled namespace and bound there" {
+  labeled_mode
+  export MOCK_NAMESPACES="apps=true old=true agents=true" MOCK_SCOPE_NS="old"
+  printf 'apps\nold\n' > "$ACCESS_FILE"
+
+  resolve_k8s_namespace "apps"
+
+  assert_equal "$K8S_NAMESPACE" "old"
+  [ -z "$(grep -F -- "-n agents" "$KUBECTL_LOG")" ]
+}
+
+@test "resolve_k8s_namespace (labeled): fails in an existing configured namespace without the label" {
+  labeled_mode
+  export MOCK_NAMESPACES="apps=false"
+
+  run resolve_k8s_namespace "apps"
+
+  assert_equal "$status" "1"
+  assert_equal "$(cat "$FAILURE_LOG")" "NamespaceNotManaged"
+  [ -z "$(grep -F "create -n" "$KUBECTL_LOG")" ]
+}
+
+@test "resolve_k8s_namespace (labeled): fails when the RoleBinding is refused" {
+  labeled_mode
+  export MOCK_NAMESPACES="apps=true" MOCK_RB_ERROR='admission webhook denied request'
+
+  run resolve_k8s_namespace "apps"
+
+  assert_equal "$status" "1"
+  assert_equal "$(cat "$FAILURE_LOG")" "NamespaceAccessDenied"
+}

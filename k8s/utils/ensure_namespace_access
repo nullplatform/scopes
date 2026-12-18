@@ -1,0 +1,118 @@
+#!/bin/bash
+
+# Gives the agent or the worker access to the Kubernetes namespace it is about
+# to use, when its ServiceAccount only has the scopes permissions in namespaces
+# labeled nullplatform=true (agent chart, scope: labeled). The ServiceAccount
+# creates its own RoleBinding the first time it works in a namespace. The chart
+# sets:
+#   NP_RBAC_CLUSTER_ROLE - ClusterRole to bind; also the RoleBinding's name
+#   NP_RBAC_SUBJECT      - the ServiceAccount, as <namespace>:<name>
+# Without them the permissions do not depend on this and nothing is done.
+#
+# The RoleBinding carries the label nullplatform.com/namespace-access=true, so
+# the ones created this way can be listed and deleted together.
+#
+# A new RoleBinding reaches each API server at its own pace, so access counts
+# only after several checks in a row, each one over a new connection.
+#
+# Usage (source this file): ensure_k8s_namespace_access <namespace>
+# Returns 0 with access, or when the namespace does not exist yet, and 1 without.
+
+K8S_ACCESS_REQUIRED_CHECKS=5
+K8S_ACCESS_WAIT_SECONDS=60
+
+# Read actions (logs) run without the logging step, and their output is the
+# answer: there, messages go to stderr
+_k8s_access_log() {
+  if [[ "$(type -t log 2>/dev/null)" == "function" ]]; then
+    log "$@"
+  elif [ "$1" != "debug" ]; then
+    echo "$2" >&2
+  fi
+}
+
+_k8s_access_failure() {
+  if [[ "$(type -t np_scope_failure 2>/dev/null)" == "function" ]]; then
+    np_scope_failure "$1"
+  fi
+}
+
+# Only the ClusterRole, never granted cluster-wide, allows this
+_k8s_has_namespace_access() {
+  kubectl auth can-i list secrets -n "$1" >/dev/null 2>&1
+}
+
+_k8s_access_role_binding() {
+  cat <<EOF
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: $NP_RBAC_CLUSTER_ROLE
+  labels:
+    nullplatform.com/namespace-access: "true"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: $NP_RBAC_CLUSTER_ROLE
+subjects:
+  - kind: ServiceAccount
+    namespace: ${NP_RBAC_SUBJECT%%:*}
+    name: ${NP_RBAC_SUBJECT#*:}
+EOF
+}
+
+ensure_k8s_namespace_access() {
+  local namespace="$1" state error error_file deadline passed=0
+  [ -n "${NP_RBAC_CLUSTER_ROLE:-}" ] && [ -n "${NP_RBAC_SUBJECT:-}" ] || return 0
+  _k8s_has_namespace_access "$namespace" && return 0
+
+  # stderr apart: kubectl may print warnings (API discovery) and still succeed
+  error_file=$(mktemp)
+  if ! state=$(kubectl get namespace "$namespace" --ignore-not-found \
+    -o jsonpath='{.metadata.name}/{.metadata.labels.nullplatform}' 2>"$error_file"); then
+    _k8s_access_failure NamespaceUnreadable
+    _k8s_access_log error "❌ Could not read namespace '$namespace': $(cat "$error_file")"
+    rm -f "$error_file"
+    return 1
+  fi
+  rm -f "$error_file"
+  [ -n "$state" ] || return 0
+  if [ "$state" != "$namespace/true" ]; then
+    _k8s_access_failure NamespaceNotManaged
+    _k8s_access_log error "❌ Namespace '$namespace' is not managed by nullplatform: it lacks the label nullplatform=true"
+    _k8s_access_log error "🔧 How to fix:"
+    _k8s_access_log error "   • If scopes may run there: kubectl label namespace $namespace nullplatform=true"
+    return 1
+  fi
+
+  _k8s_access_log debug "📝 Granting access to namespace '$namespace'..."
+  if ! error=$(_k8s_access_role_binding | kubectl create -n "$namespace" -f - 2>&1) \
+    && [[ "$error" != *AlreadyExists* && "$error" != *"already exists"* ]]; then
+    _k8s_access_failure NamespaceAccessDenied
+    _k8s_access_log error "❌ Could not grant access to namespace '$namespace': $error"
+    _k8s_access_log error "💡 Possible causes:"
+    _k8s_access_log error "   The namespace is reserved (the agent's, the workers' or one the admission policy lists)"
+    _k8s_access_log error "🔧 How to fix:"
+    _k8s_access_log error "   • Run scopes in another namespace, labeled nullplatform=true"
+    return 1
+  fi
+
+  deadline=$((SECONDS + K8S_ACCESS_WAIT_SECONDS))
+  while [ "$passed" -lt "$K8S_ACCESS_REQUIRED_CHECKS" ]; do
+    if _k8s_has_namespace_access "$namespace"; then
+      passed=$((passed + 1))
+      continue
+    fi
+    passed=0
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      _k8s_access_failure NamespaceAccessTimeout
+      _k8s_access_log error "❌ No access to namespace '$namespace' ${K8S_ACCESS_WAIT_SECONDS}s after creating its RoleBinding"
+      _k8s_access_log error "🔧 How to fix:"
+      _k8s_access_log error "   • Check that RoleBinding '$NP_RBAC_CLUSTER_ROLE' grants that ClusterRole to $NP_RBAC_SUBJECT: kubectl describe rolebinding $NP_RBAC_CLUSTER_ROLE -n $namespace"
+      _k8s_access_log error "   • If it does not, delete it and retry"
+      return 1
+    fi
+    sleep 1
+  done
+  _k8s_access_log debug "   ✅ Access to namespace '$namespace' granted"
+}

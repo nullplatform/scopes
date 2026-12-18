@@ -24,7 +24,8 @@
 #   resolve_k8s_namespace <configured_namespace> [<scope_id>]
 # Sets K8S_NAMESPACE, and K8S_NAMESPACE_RENDERED=true when it was rendered from
 # the pattern. Returns 1 when the namespace cannot be resolved or trusted; the
-# cause is logged and set as the trace's failure.reason.
+# cause is logged and set as the trace's failure.reason. A namespace that exists
+# is ready to use on return (see ensure_namespace_access).
 
 _RESOLVE_K8S_NAMESPACE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 if [[ "$(type -t np_name_render 2>/dev/null)" != "function" ]]; then
@@ -32,6 +33,12 @@ if [[ "$(type -t np_name_render 2>/dev/null)" != "function" ]]; then
 fi
 if [[ "$(type -t get_config_value 2>/dev/null)" != "function" ]]; then
   source "$_RESOLVE_K8S_NAMESPACE_DIR/get_config_value"
+fi
+if [[ "$(type -t ensure_k8s_namespace_access 2>/dev/null)" != "function" ]]; then
+  source "$_RESOLVE_K8S_NAMESPACE_DIR/ensure_namespace_access"
+fi
+if [[ "$(type -t k8s_list_objects 2>/dev/null)" != "function" ]]; then
+  source "$_RESOLVE_K8S_NAMESPACE_DIR/list_objects"
 fi
 
 K8S_DEFAULT_NAMESPACE="nullplatform"
@@ -49,11 +56,11 @@ k8s_configured_namespace() {
     --default "$K8S_DEFAULT_NAMESPACE"
 }
 
-# Runs kubectl, leaving its output in K8S_OUT and its error in K8S_ERR.
-_k8s_kubectl() {
+# Runs a command, leaving its output in K8S_OUT and its error in K8S_ERR.
+_k8s_capture() {
   local err_file status=0
   err_file=$(mktemp)
-  K8S_OUT=$(kubectl "$@" 2>"$err_file") || status=$?
+  K8S_OUT=$("$@" 2>"$err_file") || status=$?
   K8S_ERR=$(cat "$err_file")
   rm -f "$err_file"
   return "$status"
@@ -62,7 +69,7 @@ _k8s_kubectl() {
 # Reads the "<name>/<nullplatform label>" of a namespace into K8S_OUT, empty
 # when it does not exist.
 _k8s_namespace_state() {
-  _k8s_kubectl get namespace "$1" --ignore-not-found \
+  _k8s_capture kubectl get namespace "$1" --ignore-not-found \
     -o jsonpath='{.metadata.name}/{.metadata.labels.nullplatform}'
 }
 
@@ -141,7 +148,10 @@ _k8s_namespace_unreadable() {
 # Read actions (logs, instances) only receive ids, not providers, so they look
 # the pods up instead of resolving the namespace.
 k8s_namespace_of_pods() {
-  kubectl get pods -A -l "$1" -o jsonpath='{.items[0].metadata.namespace}' 2>/dev/null || true
+  local namespaces
+  namespaces=$(k8s_list_objects pods "$1" \
+    -o jsonpath='{range .items[*]}{.metadata.namespace}{"\n"}{end}' 2>/dev/null) || true
+  printf '%s' "${namespaces%%$'\n'*}"
 }
 
 # Whether this cluster holds any object of the scope. Telemetry reads (logs,
@@ -152,7 +162,7 @@ k8s_namespace_of_pods() {
 k8s_scope_runs_here() {
   [ "${TELEMETRY_REQUIRE_SCOPE_IN_CLUSTER:-false}" = "true" ] || return 0
   [ -n "${1:-}" ] || return 0
-  if ! _k8s_kubectl get deployments,services,cronjobs,jobs -A -l "scope_id=$1" \
+  if ! _k8s_capture k8s_list_objects deployments,services,cronjobs,jobs "scope_id=$1" \
     -o jsonpath='{range .items[*]}{.metadata.namespace}{"\n"}{end}'; then
     echo "Warning: could not check whether scope $1 runs in this cluster, answering anyway: $K8S_ERR" >&2
     return 0
@@ -170,7 +180,7 @@ resolve_k8s_namespace() {
     scope_id=$(echo "$CONTEXT" | jq -r '.scope.id // .tags.scope_id // empty' 2>/dev/null || true)
   fi
   if [ -n "$scope_id" ]; then
-    if ! _k8s_kubectl get deployments,services,cronjobs,jobs -A -l "scope_id=$scope_id" \
+    if ! _k8s_capture k8s_list_objects deployments,services,cronjobs,jobs "scope_id=$scope_id" \
       -o jsonpath='{range .items[*]}{.metadata.namespace}{"\n"}{end}'; then
       # A pattern would render a new namespace and deploy the scope twice;
       # a fixed name is where the scope ran before namespaces were looked up
@@ -183,7 +193,8 @@ resolve_k8s_namespace() {
       fi
       log warn "⚠️  Could not look up the namespace scope $scope_id runs in, using '$configured': $K8S_ERR"
       export K8S_NAMESPACE="$configured"
-      return 0
+      ensure_k8s_namespace_access "$K8S_NAMESPACE"
+      return
     fi
 
     while IFS= read -r ns; do
@@ -210,7 +221,8 @@ resolve_k8s_namespace() {
     if [ -n "$trusted" ]; then
       [ -z "$untrusted" ] || log warn "⚠️  Ignoring objects labeled scope_id=$scope_id in namespaces not managed by nullplatform: $untrusted"
       export K8S_NAMESPACE="$trusted"
-      return 0
+      ensure_k8s_namespace_access "$K8S_NAMESPACE"
+      return
     fi
     if [ -n "$untrusted" ]; then
       np_scope_failure NamespaceNotManaged
@@ -225,7 +237,10 @@ resolve_k8s_namespace() {
   fi
 
   export K8S_NAMESPACE="$configured"
-  [[ "$configured" == *"{"* ]] || return 0
+  if [[ "$configured" != *"{"* ]]; then
+    ensure_k8s_namespace_access "$K8S_NAMESPACE"
+    return
+  fi
 
   if ! name=$(np_name_render "$K8S_NAMESPACE_NAME_BUDGET" "$configured"); then
     np_scope_failure NamespacePatternInvalid
@@ -269,4 +284,5 @@ resolve_k8s_namespace() {
 
   export K8S_NAMESPACE="$name"
   export K8S_NAMESPACE_RENDERED=true
+  ensure_k8s_namespace_access "$K8S_NAMESPACE"
 }

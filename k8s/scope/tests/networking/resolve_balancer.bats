@@ -10,6 +10,8 @@ setup() {
   export -f log
   source "$PROJECT_ROOT/k8s/utils/get_config_value"
   export -f get_config_value
+  source "$PROJECT_ROOT/k8s/utils/list_objects"
+  export -f k8s_list_objects
 
   export SCRIPT="$PROJECT_ROOT/k8s/scope/networking/resolve_balancer"
   export REGION="us-east-1"
@@ -62,7 +64,7 @@ teardown() {
   unset -f aws
   unset -f kubectl
   unset -f log
-  unset -f get_config_value
+  unset -f get_config_value k8s_list_objects
   rm -f "$MOCK_RULES_FILE" "$MOCK_KUBECTL_LOG"
   unset ALB_NAME
   unset ADDITIONAL_BALANCERS
@@ -1259,4 +1261,14 @@ STUB
   assert_equal "$status" "0"
   assert_contains "$output" "⚠️  Could not read the ingresses of scope test-scope-123: jq: parse error: Invalid numeric literal at line 1, column 4"
   assert_contains "$output" "ALB_NAME=co-balancer-public"
+}
+
+@test "resolve_balancer: finds a dummy ingress among the lists of several namespaces" {
+  k8s_list_objects() {
+    echo '{"items": []}'
+    echo "{\"items\": [{\"metadata\": {\"creationTimestamp\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}}]}"
+  }
+  source "$SCRIPT"
+  run alb_is_provisioning new-alb
+  assert_equal "$status" "0"
 }

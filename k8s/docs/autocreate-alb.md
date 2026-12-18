@@ -49,7 +49,7 @@ In addition to the permissions already required for capacity validation, the aut
 
 - `elasticloadbalancing:AddTags` — for the audit tags `wait_for_alb` applies once the ALB is active. Failure here is non-fatal (logged as a warning, the scope creation proceeds).
 
-**Kubernetes.** `list` on `ingresses` in all namespaces, to tell an in-flight ALB from a leftover one. Without it a leftover ALB keeps being picked.
+**Kubernetes.** `list` on `ingresses` in all namespaces (only in the labeled ones when the agent chart uses `scope: labeled`), to tell an in-flight ALB from a leftover one. Without it a leftover ALB keeps being picked.
 
 ## Operational notes
 
