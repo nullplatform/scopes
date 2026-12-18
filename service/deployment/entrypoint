@@ -100,8 +100,10 @@ if command -v deployment_lock_applies >/dev/null 2>&1 && deployment_lock_applies
   export NP_DEPLOY_LOCK_HOLDER="${HOSTNAME:-worker}.$$.${RANDOM}${RANDOM}"
   NP_DEPLOY_LOCK_NAMESPACE="$(deployment_lock_namespace)"
   export NP_DEPLOY_LOCK_NAMESPACE
-  if command -v ensure_k8s_namespace_access >/dev/null 2>&1; then
-    ensure_k8s_namespace_access "$NP_DEPLOY_LOCK_NAMESPACE"
+  if command -v ensure_k8s_namespace_access >/dev/null 2>&1 &&
+    ! ensure_k8s_namespace_access "$NP_DEPLOY_LOCK_NAMESPACE"; then
+    echo "No access to namespace $NP_DEPLOY_LOCK_NAMESPACE, where the deploy lock is kept (K8S_NAMESPACE or NP_DEPLOY_LOCK_NAMESPACE)" >&2
+    exit 1
   fi
   deployment_lock_try_acquire
   if [ $? -eq 1 ]; then

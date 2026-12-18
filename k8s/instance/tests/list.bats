@@ -137,3 +137,11 @@ setup() {
   [ "$status" -eq 0 ]
   [ "$(echo "$output" | jq -c '[.results[].id]')" = '["alpha-1","alpha-2","beta-1"]' ]
 }
+
+@test "instance/list: fails when the pods cannot be listed" {
+  kubectl() { echo "forbidden" >&2; return 1; }
+  export -f kubectl
+  run bash "$PROJECT_ROOT/k8s/instance/list"
+  [ "$status" -ne 0 ]
+  [[ "$output" != *'"results"'* ]]
+}

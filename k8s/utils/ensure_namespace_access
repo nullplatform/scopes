@@ -7,6 +7,9 @@
 # sets:
 #   NP_RBAC_CLUSTER_ROLE - ClusterRole to bind; also the RoleBinding's name
 #   NP_RBAC_SUBJECT      - the ServiceAccount, as <namespace>:<name>
+#   NP_RBAC_PROBE        - optional "<verb> <resource>" that the ClusterRole
+#                          grants and nothing grants cluster-wide; default
+#                          "list secrets", from the nullplatform/scopes rules
 # Without them the permissions do not depend on this and nothing is done.
 #
 # A new RoleBinding reaches each API server at its own pace, so access counts
@@ -15,8 +18,8 @@
 # Usage (source this file): ensure_k8s_namespace_access <namespace>
 # Returns 0 with access, or when the namespace does not exist yet, and 1 without.
 
-NP_RBAC_WAIT_SECONDS="${NP_RBAC_WAIT_SECONDS:-60}"
-NP_RBAC_REQUIRED_CHECKS="${NP_RBAC_REQUIRED_CHECKS:-5}"
+[[ "${NP_RBAC_WAIT_SECONDS:-}" =~ ^[0-9]+$ ]] || NP_RBAC_WAIT_SECONDS=60
+[[ "${NP_RBAC_REQUIRED_CHECKS:-}" =~ ^[1-9][0-9]*$ ]] || NP_RBAC_REQUIRED_CHECKS=5
 
 # Read actions (logs) run without the logging step, and their output is the
 # answer: there, messages go to stderr
@@ -34,9 +37,11 @@ _k8s_access_failure() {
   fi
 }
 
-# Only the scopes permissions, never granted cluster-wide, allow this
+# Only the ClusterRole, never granted cluster-wide, allows this
 _k8s_has_namespace_access() {
-  kubectl auth can-i list secrets -n "$1" >/dev/null 2>&1
+  local probe
+  read -r -a probe <<< "${NP_RBAC_PROBE:-list secrets}"
+  kubectl auth can-i "${probe[@]:0:2}" -n "$1" >/dev/null 2>&1
 }
 
 ensure_k8s_namespace_access() {

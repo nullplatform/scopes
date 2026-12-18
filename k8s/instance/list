@@ -19,6 +19,10 @@ fi
 if ! PODS=$(k8s_list_objects pods "$LABEL_SELECTOR" -o json 2>/dev/null); then
   PODS=$(kubectl get pods -n "$K8S_NAMESPACE" -l "$LABEL_SELECTOR" -o json)
 fi
+if [ -z "$PODS" ]; then
+  echo "Could not list the pods of selector $LABEL_SELECTOR" >&2
+  exit 1
+fi
 
 echo "$PODS" | jq -s '{items: (map(.items) | add // [])}' | jq --argjson limit "${LIMIT:-0}" '
 def application_entry($entries):

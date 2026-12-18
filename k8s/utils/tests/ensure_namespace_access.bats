@@ -121,3 +121,22 @@ refute_create() { ! grep -q "^create" "$KUBECTL_LOG"; }
   assert_equal "$status" "1"
   assert_equal "$output" ""
 }
+
+@test "ensure_namespace_access: checks access with NP_RBAC_PROBE when the chart sets it" {
+  NP_RBAC_PROBE="get statefulsets.apps"
+  MOCK_ACCESS="yes"
+  kubectl() {
+    echo "$*" >> "$KUBECTL_LOG"
+    [ "$*" = "auth can-i get statefulsets.apps -n apps" ]
+  }
+  run ensure_k8s_namespace_access apps
+  assert_equal "$status" "0"
+  assert_equal "$(cat "$KUBECTL_LOG")" "auth can-i get statefulsets.apps -n apps"
+}
+
+@test "ensure_namespace_access: invalid wait settings fall back to the defaults" {
+  NP_RBAC_WAIT_SECONDS=soon NP_RBAC_REQUIRED_CHECKS=0
+  source "$BATS_TEST_DIRNAME/../ensure_namespace_access"
+  assert_equal "$NP_RBAC_WAIT_SECONDS" "60"
+  assert_equal "$NP_RBAC_REQUIRED_CHECKS" "5"
+}
