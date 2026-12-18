@@ -145,3 +145,17 @@ setup() {
   [ "$status" -ne 0 ]
   [[ "$output" != *'"results"'* ]]
 }
+
+@test "instance/list: no namespace that can hold scopes means no instances" {
+  export NP_RBAC_CLUSTER_ROLE=scopes-role NP_RBAC_SUBJECT=agents:worker
+  kubectl() {
+    case "$*" in
+      "get namespaces "*) printf 'agents\n' ;;
+      *) echo "unexpected kubectl $*" >&2; return 1 ;;
+    esac
+  }
+  export -f kubectl
+  run bash "$BATS_TEST_DIRNAME/../list"
+  [ "$status" -eq 0 ]
+  [ "$(echo "$output" | jq -c '.results')" = '[]' ]
+}

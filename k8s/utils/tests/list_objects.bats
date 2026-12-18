@@ -128,3 +128,19 @@ pod-in-beta"
   assert_equal "$status" "1"
   assert_contains "$output" "namespaces is forbidden"
 }
+
+@test "list_objects: skips a namespace where a webhook refuses the RoleBinding" {
+  rm "$STATE/bound/beta"
+  MOCK_BIND_ERROR='admission webhook "policy.example.com" denied the request: not allowed'
+  run k8s_list_objects pods app=x -o name
+  assert_equal "$status" "0"
+  assert_equal "$output" "pod-in-alpha"
+}
+
+@test "list_objects: an invalid K8S_LIST_PARALLELISM falls back to the default" {
+  K8S_LIST_PARALLELISM=abc source "$BATS_TEST_DIRNAME/../list_objects"
+  assert_equal "$K8S_LIST_PARALLELISM" "10"
+  run k8s_list_objects pods app=x -o name
+  assert_equal "$status" "0"
+  assert_equal "$output" "$(printf 'pod-in-alpha\npod-in-beta')"
+}

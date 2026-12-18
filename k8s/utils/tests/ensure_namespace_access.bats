@@ -33,7 +33,9 @@ setup() {
         read -ra answers <<< "$MOCK_ACCESS"
         [ "$n" -le "${#answers[@]}" ] || n=${#answers[@]}
         [ "${answers[$((n - 1))]}" = yes ] ;;
-      "get namespace apps --ignore-not-found "*) printf '%s' "$MOCK_NAMESPACE" ;;
+      "get namespace apps --ignore-not-found "*)
+        [ -z "${MOCK_NAMESPACE_WARNING:-}" ] || echo "$MOCK_NAMESPACE_WARNING" >&2
+        printf '%s' "$MOCK_NAMESPACE" ;;
       "create rolebinding "*)
         [ -z "$MOCK_CREATE_ERROR" ] || { echo "$MOCK_CREATE_ERROR" >&2; return 1; } ;;
       *) echo "unexpected kubectl $*" >&2; return 1 ;;
@@ -139,4 +141,12 @@ refute_create() { ! grep -q "^create" "$KUBECTL_LOG"; }
   source "$BATS_TEST_DIRNAME/../ensure_namespace_access"
   assert_equal "$NP_RBAC_WAIT_SECONDS" "60"
   assert_equal "$NP_RBAC_REQUIRED_CHECKS" "5"
+}
+
+@test "ensure_namespace_access: kubectl warnings do not hide the label" {
+  export MOCK_NAMESPACE_WARNING="E1218 memcache.go:265] couldn't get current server API group list"
+  run ensure_k8s_namespace_access apps
+  assert_equal "$status" "0"
+  assert_equal "$(grep -c '^create rolebinding' "$KUBECTL_LOG")" "1"
+  assert_equal "$(cat "$FAILURE_LOG")" ""
 }

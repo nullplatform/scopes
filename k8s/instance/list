@@ -16,10 +16,9 @@ fi
 
 # Pods may run outside the configured namespace: list across namespaces,
 # falling back to the configured one when the agent cannot list cluster-wide
-if ! PODS=$(k8s_list_objects pods "$LABEL_SELECTOR" -o json 2>/dev/null); then
-  PODS=$(kubectl get pods -n "$K8S_NAMESPACE" -l "$LABEL_SELECTOR" -o json)
-fi
-if [ -z "$PODS" ]; then
+# (no output with status 0 means no pods)
+if ! PODS=$(k8s_list_objects pods "$LABEL_SELECTOR" -o json 2>/dev/null) \
+  && ! PODS=$(kubectl get pods -n "$K8S_NAMESPACE" -l "$LABEL_SELECTOR" -o json); then
   echo "Could not list the pods of selector $LABEL_SELECTOR" >&2
   exit 1
 fi

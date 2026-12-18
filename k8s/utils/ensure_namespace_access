@@ -45,16 +45,20 @@ _k8s_has_namespace_access() {
 }
 
 ensure_k8s_namespace_access() {
-  local namespace="$1" state error deadline passed=0
+  local namespace="$1" state error error_file deadline passed=0
   [ -n "${NP_RBAC_CLUSTER_ROLE:-}" ] && [ -n "${NP_RBAC_SUBJECT:-}" ] || return 0
   _k8s_has_namespace_access "$namespace" && return 0
 
+  # stderr apart: kubectl may print warnings (API discovery) and still succeed
+  error_file=$(mktemp)
   if ! state=$(kubectl get namespace "$namespace" --ignore-not-found \
-    -o jsonpath='{.metadata.name}/{.metadata.labels.nullplatform}' 2>&1); then
+    -o jsonpath='{.metadata.name}/{.metadata.labels.nullplatform}' 2>"$error_file"); then
     _k8s_access_failure NamespaceUnreadable
-    _k8s_access_log error "❌ Could not read namespace '$namespace': $state"
+    _k8s_access_log error "❌ Could not read namespace '$namespace': $(cat "$error_file")"
+    rm -f "$error_file"
     return 1
   fi
+  rm -f "$error_file"
   [ -n "$state" ] || return 0
   if [ "$state" != "$namespace/true" ]; then
     _k8s_access_failure NamespaceNotManaged

@@ -10,14 +10,16 @@
 # Usage (source this file):
 #   k8s_list_objects <types> <label selector> [<kubectl output flags>...]
 # Prints what kubectl prints, one namespace after the other: with -o json, one
-# list per namespace. Returns 1, with the error in stderr, when a namespace
-# could hold objects that were not read, so "found nothing" can be trusted.
+# list per namespace, and nothing when no namespace can hold scopes. Returns 1,
+# with the error in stderr, when a namespace could hold objects that were not
+# read, so "found nothing" (status 0, maybe no output) can be trusted.
 
 if [[ "$(type -t ensure_k8s_namespace_access 2>/dev/null)" != "function" ]]; then
   source "$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)/ensure_namespace_access"
 fi
 
 K8S_LIST_PARALLELISM="${K8S_LIST_PARALLELISM:-10}"
+[[ "$K8S_LIST_PARALLELISM" =~ ^[1-9][0-9]*$ ]] || K8S_LIST_PARALLELISM=10
 
 _k8s_list_in_namespace() {
   local namespace="$1" out="$2" types="$3" selector="$4"
@@ -32,7 +34,7 @@ _k8s_list_in_namespace() {
   ) 2>"$out.err"; then
     # A namespace that refuses the RoleBinding (the agent's, a reserved one, one
     # being deleted) cannot hold scopes of this ServiceAccount
-    grep -qiE 'denied request|being terminated' "$out.err" || return 1
+    grep -qiE 'denied (the )?request|being terminated' "$out.err" || return 1
     : >"$out.out"
     return 0
   fi

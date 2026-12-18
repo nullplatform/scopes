@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 - k8s and scheduled task scopes can run with permissions only in namespaces labeled `nullplatform=true` (agent chart `scope: labeled`): the ServiceAccount creates its own RoleBinding the first time it works in a namespace, and lookups across namespaces read only the labeled ones. Without that setting nothing changes
+- k8s instance list fails when the pods can be listed neither across namespaces nor in the configured namespace, instead of returning an empty list
+- With `scope: labeled`, k8s deployments fail when the deploy lock namespace cannot be accessed, instead of running without the lock
 
 ## [1.23.0] - 2026-12-15
 - Fix: deleting a k8s scope removes its Route53 record when it points to another load balancer, such as one replaced when the cluster was recreated. The delete used to fail reporting missing Route53 permissions. Route53 errors now show the AWS message
