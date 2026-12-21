@@ -1,0 +1,39 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: IAM role of one scope, with no permissions, trusted only by that scope's service account
+Parameters:
+  ScopeId:
+    Type: String
+    AllowedPattern: "^[0-9]{1,20}$"
+    ConstraintDescription: must be a numeric scope id
+  Namespace:
+    Type: String
+    AllowedPattern: "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+    ConstraintDescription: must be a Kubernetes namespace name
+Resources:
+  Role:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${name_prefix}-$${ScopeId}"
+      Path: "${path}"
+      PermissionsBoundary: "${boundary_arn}"
+      Tags:
+        - Key: scope_id
+          Value: !Ref ScopeId
+        - Key: managed-by
+          Value: "${managed_by}"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: "${oidc_provider_arn}"
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                "${oidc_issuer}:sub": !Sub "system:serviceaccount:$${Namespace}:${name_prefix}-$${ScopeId}"
+                "${oidc_issuer}:aud": sts.amazonaws.com
+Outputs:
+  RoleArn:
+    Value: !GetAtt Role.Arn
+  RoleName:
+    Value: !Ref Role

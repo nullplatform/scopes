@@ -1,0 +1,61 @@
+#!/bin/bash
+
+# IAM.MODE irsa or pod_identity: writes the identity the scope runs as into the
+# attributes of the scope's service as scope_identity, so the services it links
+# to find that identity there instead of deriving its name:
+#   {namespace, name}: the Kubernetes service account the scope runs as
+#     (built by build_service_account);
+#   role_arn: its IAM role (made sure of by create_role), which AWS services
+#     attach their policies to.
+# It runs on the scope's create and on every deployment, so a scope created
+# before IAM was turned on publishes it too. The value is only a pointer: a
+# service must check that the role is tagged with the scope_id of the scope it
+# links to before granting it access. A failure only warns: the scope works,
+# and the next deployment writes it again.
+
+source "$(dirname "${BASH_SOURCE[0]}")/../../utils/resolve_iam_role_name"
+
+IAM=${IAM-"{}"}
+
+if [[ "$(echo "$IAM" | jq -r '.ENABLED // false')" != "true" ]]; then
+  return 0
+fi
+IAM_MODE=$(echo "$IAM" | jq -r '.MODE // "irsa"')
+if [[ "$IAM_MODE" != "irsa" && "$IAM_MODE" != "pod_identity" ]]; then
+  log debug "📋 IAM.MODE is $IAM_MODE, skipping scope identity"
+  return 0
+fi
+
+SCOPE_IDENTITY_SCOPE_ID=$(echo "$CONTEXT" | jq -r '.scope.id // empty')
+SCOPE_IDENTITY_NAMESPACE=$(echo "$CONTEXT" | jq -r '.k8s_namespace // empty')
+SCOPE_IDENTITY_NAMESPACE="${SCOPE_IDENTITY_NAMESPACE:-${K8S_NAMESPACE:-}}"
+
+SCOPE_IDENTITY_INSTANCE_ID=$(echo "$CONTEXT" | jq -r '.scope.instance_id // empty')
+if [[ -z "$SCOPE_IDENTITY_INSTANCE_ID" ]]; then
+  SCOPE_IDENTITY_INSTANCE_ID=$(np scope read --id "$SCOPE_IDENTITY_SCOPE_ID" --format json 2>/dev/null | jq -r '.instance_id // empty') || SCOPE_IDENTITY_INSTANCE_ID=""
+fi
+if [[ -z "$SCOPE_IDENTITY_INSTANCE_ID" ]]; then
+  log warn "⚠️  Could not find the service of scope $SCOPE_IDENTITY_SCOPE_ID: services will not find its identity until its next deployment"
+  return 0
+fi
+
+if ! resolve_iam_role_name "$(echo "$IAM" | jq -r .PREFIX)" "$SCOPE_IDENTITY_SCOPE_ID" "$SCOPE_IDENTITY_NAMESPACE" "$IAM_MODE" >/dev/null; then
+  log warn "⚠️  Could not resolve the service account of scope $SCOPE_IDENTITY_SCOPE_ID: its identity is not published until its next deployment"
+  return 0
+fi
+
+SCOPE_IDENTITY_ROLE_ARN=$(aws iam get-role --role-name "$IAM_ROLE_NAME" --query 'Role.Arn' --output text 2>/dev/null) || SCOPE_IDENTITY_ROLE_ARN=""
+if [[ -z "$SCOPE_IDENTITY_ROLE_ARN" || "$SCOPE_IDENTITY_ROLE_ARN" == "None" ]]; then
+  log warn "⚠️  Could not read IAM role '$IAM_ROLE_NAME': the identity of scope $SCOPE_IDENTITY_SCOPE_ID is not published until its next deployment"
+  return 0
+fi
+
+SCOPE_IDENTITY=$(jq -nc --arg ns "$SCOPE_IDENTITY_NAMESPACE" --arg name "$IAM_ROLE_NAME" --arg role "$SCOPE_IDENTITY_ROLE_ARN" \
+  '{namespace: $ns, name: $name, role_arn: $role}')
+
+if ! SCOPE_IDENTITY_OUT=$(np service patch --id "$SCOPE_IDENTITY_INSTANCE_ID" --body "{\"attributes\":{\"scope_identity\":$SCOPE_IDENTITY}}" --format json 2>&1); then
+  log warn "⚠️  Could not publish the identity of scope $SCOPE_IDENTITY_SCOPE_ID: $SCOPE_IDENTITY_OUT"
+  return 0
+fi
+np_scope_output scope_identity "$SCOPE_IDENTITY"
+log info "   ✅ Published scope identity $SCOPE_IDENTITY_NAMESPACE/$IAM_ROLE_NAME"

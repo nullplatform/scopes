@@ -29,6 +29,10 @@ setup() {
   # Mock aws - default success
   aws() {
     case "$*" in
+      *"iam get-role"*)
+        echo "An error occurred (NoSuchEntity) when calling the GetRole operation: The role cannot be found." >&2
+        return 254
+        ;;
       *"eks describe-cluster"*)
         echo "https://oidc.eks.us-east-1.amazonaws.com/id/ABCDEF1234567890"
         ;;
@@ -166,6 +170,10 @@ teardown() {
 
   aws() {
     case "$*" in
+      *"iam get-role"*)
+        echo "An error occurred (NoSuchEntity) when calling the GetRole operation: The role cannot be found." >&2
+        return 254
+        ;;
       *"eks describe-cluster"*)
         echo "An error occurred (ResourceNotFoundException) when calling the DescribeCluster operation" >&2
         return 1
@@ -198,6 +206,10 @@ teardown() {
 
   aws() {
     case "$*" in
+      *"iam get-role"*)
+        echo "An error occurred (NoSuchEntity) when calling the GetRole operation: The role cannot be found." >&2
+        return 254
+        ;;
       *"eks describe-cluster"*)
         echo "https://oidc.eks.us-east-1.amazonaws.com/id/ABCDEF1234567890"
         ;;
@@ -286,6 +298,10 @@ teardown() {
 
   aws() {
     case "$*" in
+      *"iam get-role"*)
+        echo "An error occurred (NoSuchEntity) when calling the GetRole operation: The role cannot be found." >&2
+        return 254
+        ;;
       *"eks describe-cluster"*)
         echo "https://oidc.eks.us-east-1.amazonaws.com/id/ABCDEF1234567890"
         ;;
@@ -442,6 +458,9 @@ recording_aws() {
         echo "arn:aws:eks:us-east-1:123456789012:cluster/test-cluster" ;;
       *"sts get-caller-identity"*)
         echo "123456789012" ;;
+      *"iam get-role"*)
+        echo "An error occurred (NoSuchEntity) when calling the GetRole operation: The role cannot be found." >&2
+        return 254 ;;
       *"iam create-role"*)
         echo '{"Role": {"Arn": "arn:aws:iam::123456789012:role/nullplatform/custom-scopes/test-prefix-test-scope-123"}}' ;;
       *"eks create-pod-identity-association"*)
@@ -602,6 +621,10 @@ recording_aws() {
   recording_aws
   aws() {
     case "$*" in
+      *"iam get-role"*)
+        echo "An error occurred (NoSuchEntity) when calling the GetRole operation: The role cannot be found." >&2
+        return 254
+        ;;
       *"eks describe-cluster"*)
         echo "An error occurred (ResourceNotFoundException)" >&2
         return 1 ;;
@@ -624,6 +647,10 @@ recording_aws() {
   recording_aws
   aws() {
     case "$*" in
+      *"iam get-role"*)
+        echo "An error occurred (NoSuchEntity) when calling the GetRole operation: The role cannot be found." >&2
+        return 254
+        ;;
       *"eks describe-cluster"*) echo "arn:aws:eks:us-east-1:123456789012:cluster/test-cluster" ;;
       *"sts get-caller-identity"*) echo "123456789012" ;;
       *"iam create-role"*) echo '{"Role": {"Arn": "arn:aws:iam::123456789012:role/test-prefix-test-scope-123"}}' ;;
@@ -727,4 +754,216 @@ recording_aws() {
   assert_equal "$status" "0"
   assert_contains "$output" "📋 IAM mode is gke, skipping role creation"
   assert_empty "$(cat "$AWS_LOG" 2>/dev/null)"
+}
+
+
+# =============================================================================
+# A role that is already there: reused only as this scope's own
+# =============================================================================
+existing_role_aws() {
+  export AWS_LOG="$BATS_TEST_TMPDIR/aws.log"
+  : > "$AWS_LOG"
+  export EXISTING_ROLE="$1"
+  aws() {
+    echo "$*" >> "$AWS_LOG"
+    case "$*" in
+      *"eks describe-cluster"*"cluster.identity.oidc.issuer"*)
+        echo "https://oidc.eks.us-east-1.amazonaws.com/id/ABCDEF1234567890" ;;
+      *"eks describe-cluster"*"cluster.arn"*)
+        echo "arn:aws:eks:us-east-1:123456789012:cluster/test-cluster" ;;
+      *"sts get-caller-identity"*)
+        echo "123456789012" ;;
+      *"iam get-role"*)
+        echo "$EXISTING_ROLE" ;;
+      *"iam create-role"*)
+        echo "An error occurred (EntityAlreadyExists) when calling the CreateRole operation: Role with name test-prefix-test-scope-123 already exists." >&2
+        return 254 ;;
+      *"eks create-pod-identity-association"*)
+        if [ -n "${EXISTING_ASSOCIATIONS:-}" ]; then
+          echo "An error occurred (ResourceInUseException) when calling the CreatePodIdentityAssociation operation: Association already exists" >&2
+          return 254
+        fi ;;
+      *)
+        return 0 ;;
+    esac
+  }
+  export -f aws
+}
+
+irsa_role() {
+  jq -n --arg scope "${1:-scope-1}" --arg boundary "${2:-}" \
+    --arg provider "${3:-oidc.eks.us-east-1.amazonaws.com/id/ABCDEF1234567890}" \
+    --arg subject "${4:-system:serviceaccount:test-ns:test-prefix-test-scope-123}" '{
+    Role: ({
+      Arn: "arn:aws:iam::123456789012:role/nullplatform/custom-scopes/test-prefix-test-scope-123",
+      Tags: [{Key: "nullplatform", Value: "true"}, {Key: "scope_id", Value: $scope}],
+      AssumeRolePolicyDocument: {Version: "2012-10-17", Statement: [{
+        Effect: "Allow",
+        Principal: {Federated: "arn:aws:iam::123456789012:oidc-provider/\($provider)"},
+        Action: "sts:AssumeRoleWithWebIdentity",
+        Condition: {StringEquals: {"\($provider):sub": $subject}}
+      }]}
+    } + (if $boundary == "" then {} else {PermissionsBoundary: {PermissionsBoundaryArn: $boundary}} end))
+  }'
+}
+
+@test "create_role: irsa trusts the scope service account with an exact subject and audience" {
+  recording_aws
+  export IAM='{"ENABLED": "true", "PREFIX": "test-prefix", "ROLE": {"POLICIES": []}}'
+  export OUTPUT_DIR="$BATS_TEST_TMPDIR/out"
+  mkdir -p "$OUTPUT_DIR"
+  rm() { return 0; }
+  export -f rm
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "0"
+  local condition
+  condition=$(jq -c '.Statement[0].Condition' "$OUTPUT_DIR/trust-policy.json")
+  assert_equal "$condition" '{"StringEquals":{"oidc.eks.us-east-1.amazonaws.com/id/ABCDEF1234567890:sub":"system:serviceaccount:test-ns:test-prefix-test-scope-123","oidc.eks.us-east-1.amazonaws.com/id/ABCDEF1234567890:aud":"sts.amazonaws.com"}}'
+}
+
+@test "create_role: a role of this scope with the same trust is reused and gets the configured policies" {
+  existing_role_aws "$(irsa_role)"
+  export IAM='{"ENABLED": "true", "PREFIX": "test-prefix", "ROLE": {"POLICIES": [{"TYPE": "arn", "VALUE": "arn:aws:iam::aws:policy/AmazonS3ReadOnlyAccess"}]}}'
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "✅ IAM role 'test-prefix-test-scope-123' already exists for scope scope-1, reusing it"
+  assert_contains "$(cat "$AWS_LOG")" "iam attach-role-policy --role-name test-prefix-test-scope-123 --policy-arn arn:aws:iam::aws:policy/AmazonS3ReadOnlyAccess"
+  [ ! -f "$OUTPUT_DIR/trust-policy.json" ]
+}
+
+@test "create_role: a new role is created without looking it up first" {
+  recording_aws
+  export IAM='{"ENABLED": "true", "PREFIX": "test-prefix", "ROLE": {"POLICIES": []}}'
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "0"
+  assert_contains "$(cat "$AWS_LOG")" "iam create-role --role-name test-prefix-test-scope-123"
+  [[ "$(cat "$AWS_LOG")" != *"iam get-role --role-name test-prefix-test-scope-123 --output json"* ]]
+}
+
+@test "create_role: a role of this scope with the configured boundary is reused" {
+  existing_role_aws "$(irsa_role scope-1 arn:aws:iam::123456789012:policy/boundary)"
+  export IAM='{"ENABLED": "true", "PREFIX": "test-prefix", "ROLE": {"BOUNDARY_ARN": "arn:aws:iam::123456789012:policy/boundary", "POLICIES": []}}'
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "reusing it"
+}
+
+@test "create_role: a role tagged for another scope is refused" {
+  existing_role_aws "$(irsa_role another-scope)"
+  export IAM='{"ENABLED": "true", "PREFIX": "test-prefix", "ROLE": {"POLICIES": []}}'
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "1"
+  assert_contains "$output" "❌ IAM role 'test-prefix-test-scope-123' already exists and is not tagged with scope_id=scope-1"
+  assert_contains "$output" "The role was created outside nullplatform or for another scope"
+  [[ "$(cat "$AWS_LOG")" != *"iam attach-role-policy"* ]]
+}
+
+@test "create_role: a role without the configured boundary is refused" {
+  existing_role_aws "$(irsa_role)"
+  export IAM='{"ENABLED": "true", "PREFIX": "test-prefix", "ROLE": {"BOUNDARY_ARN": "arn:aws:iam::123456789012:policy/boundary", "POLICIES": []}}'
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "1"
+  assert_contains "$output" "its permissions boundary is 'none', not 'arn:aws:iam::123456789012:policy/boundary'"
+  assert_contains "$output" "aws iam put-role-permissions-boundary --role-name test-prefix-test-scope-123"
+}
+
+@test "create_role: a role that trusts another cluster is refused" {
+  existing_role_aws "$(irsa_role scope-1 "" oidc.eks.us-east-1.amazonaws.com/id/ANOTHERCLUSTER)"
+  export IAM='{"ENABLED": "true", "PREFIX": "test-prefix", "ROLE": {"POLICIES": []}}'
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "1"
+  assert_contains "$output" "does not trust service account 'test-ns/test-prefix-test-scope-123' of cluster 'test-cluster' in IAM.MODE irsa"
+}
+
+@test "create_role: a role that trusts another service account is refused" {
+  existing_role_aws "$(irsa_role scope-1 "" "" system:serviceaccount:other-ns:test-prefix-test-scope-123)"
+  export IAM='{"ENABLED": "true", "PREFIX": "test-prefix", "ROLE": {"POLICIES": []}}'
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "1"
+  assert_contains "$output" "does not trust service account 'test-ns/test-prefix-test-scope-123'"
+}
+
+@test "create_role: a role that already exists and cannot be read fails" {
+  recording_aws
+  aws() {
+    echo "$*" >> "$AWS_LOG"
+    case "$*" in
+      *"eks describe-cluster"*) echo "https://oidc.eks.us-east-1.amazonaws.com/id/ABCDEF1234567890" ;;
+      *"sts get-caller-identity"*) echo "123456789012" ;;
+      *"iam create-role"*) echo "An error occurred (EntityAlreadyExists) when calling the CreateRole operation" >&2; return 254 ;;
+      *"iam get-role"*"--output json"*) echo "An error occurred (AccessDenied) when calling the GetRole operation" >&2; return 254 ;;
+      *) return 0 ;;
+    esac
+  }
+  export -f aws
+  export IAM='{"ENABLED": "true", "PREFIX": "test-prefix", "ROLE": {"POLICIES": [{"TYPE": "arn", "VALUE": "arn:aws:iam::aws:policy/AmazonS3ReadOnlyAccess"}]}}'
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "1"
+  assert_contains "$output" "❌ IAM role 'test-prefix-test-scope-123' already exists and could not be read: An error occurred (AccessDenied)"
+  [[ "$(cat "$AWS_LOG")" != *"iam attach-role-policy"* ]]
+}
+
+@test "create_role: a role that cannot be created for another reason fails without reading it" {
+  recording_aws
+  aws() {
+    echo "$*" >> "$AWS_LOG"
+    case "$*" in
+      *"eks describe-cluster"*) echo "https://oidc.eks.us-east-1.amazonaws.com/id/ABCDEF1234567890" ;;
+      *"sts get-caller-identity"*) echo "123456789012" ;;
+      *"iam create-role"*) echo "An error occurred (AccessDenied) when calling the CreateRole operation" >&2; return 254 ;;
+      *) return 0 ;;
+    esac
+  }
+  export -f aws
+  export IAM='{"ENABLED": "true", "PREFIX": "test-prefix", "ROLE": {"POLICIES": []}}'
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "1"
+  assert_contains "$output" "❌ Failed to create IAM role 'test-prefix-test-scope-123': An error occurred (AccessDenied)"
+  [[ "$(cat "$AWS_LOG")" != *"--output json"* ]]
+}
+
+@test "create_role: pod_identity reuses the role and the association that are already there" {
+  local role
+  role=$(irsa_role | jq '.Role.AssumeRolePolicyDocument.Statement = [{Effect: "Allow", Principal: {Service: "pods.eks.amazonaws.com"}, Action: ["sts:AssumeRole", "sts:TagSession"]}]')
+  export EXISTING_ASSOCIATIONS="a-abc123"
+  existing_role_aws "$role"
+  export IAM='{"ENABLED": "true", "MODE": "pod_identity", "PREFIX": "test-prefix", "ROLE": {"POLICIES": []}}'
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "✅ Pod identity association of 'test-ns/test-prefix-test-scope-123' already exists, reusing it"
+  [[ "$(cat "$AWS_LOG")" != *"eks list-pod-identity-associations"* ]]
+}
+
+@test "create_role: pod_identity associates a reused role that has no association yet" {
+  local role
+  role=$(irsa_role | jq '.Role.AssumeRolePolicyDocument.Statement = [{Effect: "Allow", Principal: {Service: "pods.eks.amazonaws.com"}, Action: ["sts:AssumeRole", "sts:TagSession"]}]')
+  existing_role_aws "$role"
+  export IAM='{"ENABLED": "true", "MODE": "pod_identity", "PREFIX": "test-prefix", "ROLE": {"POLICIES": []}}'
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "0"
+  assert_contains "$(cat "$AWS_LOG")" "eks create-pod-identity-association --cluster-name test-cluster --namespace test-ns --service-account test-prefix-test-scope-123 --role-arn arn:aws:iam::123456789012:role/nullplatform/custom-scopes/test-prefix-test-scope-123"
 }

@@ -53,6 +53,8 @@ steps:
     output:
       - name: CONTEXT
         type: environment
+      - name: IAM
+        type: environment
       - name: K8S_NAMESPACE
         type: environment
       - name: SCOPE_VISIBILITY
@@ -115,6 +117,14 @@ steps:
         configuration:
           ACTION: apply
           DRY_RUN: false
+      - name: scope identity
+        type: script
+        file: "$SERVICE_PATH/scope/iam/scope_identity"
+        trace:
+          key: publish-scope-identity
+          title: Publish scope identity
+          optional: true
+          flavors: [eks]
   - name: networking
     type: workflow
     steps:

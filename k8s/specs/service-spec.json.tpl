@@ -735,6 +735,19 @@
                }
             }
          },
+         "scope_identity": {
+           "type": "object",
+           "title": "Scope identity",
+           "description": "The identity the scope runs as, read by the services it links to: its Kubernetes service account and, on AWS, its IAM role",
+           "readOnly": true,
+           "visibleOn": ["read"],
+           "export": false,
+           "properties": {
+             "namespace": {"type": "string"},
+             "name": {"type": "string"},
+             "role_arn": {"type": "string"}
+           }
+         },
          "protocol": {
            "type": "string",
            "oneOf": [

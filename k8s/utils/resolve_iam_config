@@ -1,0 +1,40 @@
+#!/bin/bash
+# resolve_iam_config: the IAM settings of the scope, as the JSON in $IAM.
+# IAM from values.yaml or the agent's environment is used as it is. Without it,
+# the settings are built from the security.iam_* properties of the
+# scope-configurations provider, so the scope's create and delete and its
+# deployments read the same settings. Needs get_config_value and CONTEXT.
+resolve_iam_config() {
+  if [ -n "${IAM:-}" ]; then
+    export IAM
+    return 0
+  fi
+
+  local enabled prefix policies boundary
+  enabled=$(get_config_value \
+    --provider '.providers["scope-configurations"].security.iam_enabled' \
+    --default "false"
+  )
+  prefix=$(get_config_value \
+    --provider '.providers["scope-configurations"].security.iam_prefix' \
+    --default ""
+  )
+  policies=$(get_config_value \
+    --provider '.providers["scope-configurations"].security.iam_policies | @json' \
+    --default "[]"
+  )
+  boundary=$(get_config_value \
+    --provider '.providers["scope-configurations"].security.iam_boundary_arn' \
+    --default ""
+  )
+
+  IAM=$(jq -n \
+    --argjson enabled "$enabled" \
+    --arg prefix "$prefix" \
+    --argjson policies "$policies" \
+    --arg boundary "$boundary" \
+    '{ENABLED: $enabled, PREFIX: $prefix, ROLE: {POLICIES: $policies, BOUNDARY_ARN: $boundary}} |
+     if .ROLE.BOUNDARY_ARN == "" then .ROLE |= del(.BOUNDARY_ARN) else . end |
+     if .PREFIX == "" then del(.PREFIX) else . end') || return 1
+  export IAM
+}

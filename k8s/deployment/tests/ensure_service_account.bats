@@ -1,7 +1,8 @@
 #!/usr/bin/env bats
 # =============================================================================
-# Unit tests for deployment/ensure_service_account - the gke service account of
-# a scope created before IAM.MODE gke was turned on is built on its deployment
+# Unit tests for deployment/ensure_service_account - the service account (and,
+# on AWS, the IAM role) of a scope created before IAM was turned on is built on
+# its deployment
 # =============================================================================
 
 setup() {
@@ -50,11 +51,108 @@ teardown() {
   assert_equal "$(ls "$OUTPUT_DIR" | wc -l | tr -d ' ')" "0"
 }
 
-@test "ensure_service_account: irsa mode builds nothing and calls no aws" {
+# aws for a scope with no role yet: records the calls, creates the role.
+aws_without_role() {
+  export AWS_LOG="$BATS_TEST_TMPDIR/aws.log"
+  export ROLE_CREATED="$BATS_TEST_TMPDIR/role-created"
+  : > "$AWS_LOG"
+  aws() {
+    echo "$*" >> "$AWS_LOG"
+    case "$*" in
+      *"eks describe-cluster"*) echo "https://oidc.eks.us-east-1.amazonaws.com/id/ABCDEF1234567890" ;;
+      *"sts get-caller-identity"*) echo "123456789012" ;;
+      *"iam get-role"*"--query Role.Arn"*)
+        echo "arn:aws:iam::123456789012:role/nullplatform/custom-scopes/p-555" ;;
+      *"iam get-role"*)
+        if [ -f "$ROLE_CREATED" ]; then
+          echo '{"Role":{"Arn":"arn:aws:iam::123456789012:role/nullplatform/custom-scopes/p-555","Tags":[{"Key":"scope_id","Value":"555"}],"AssumeRolePolicyDocument":{"Statement":[{"Principal":{"Federated":"arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/ABCDEF1234567890"},"Condition":{"StringEquals":{"oidc.eks.us-east-1.amazonaws.com/id/ABCDEF1234567890:sub":"system:serviceaccount:nullplatform:p-555"}}}]}}}'
+        else
+          echo "An error occurred (NoSuchEntity) when calling the GetRole operation: The role cannot be found." >&2
+          return 254
+        fi ;;
+      *"iam create-role"*)
+        if [ -f "$ROLE_CREATED" ]; then
+          echo "An error occurred (EntityAlreadyExists) when calling the CreateRole operation" >&2
+          return 254
+        fi
+        touch "$ROLE_CREATED"
+        echo '{"Role":{"Arn":"arn:aws:iam::123456789012:role/nullplatform/custom-scopes/p-555"}}' ;;
+      *) return 0 ;;
+    esac
+  }
+  export -f aws
+}
+
+@test "ensure_service_account: irsa mode creates the role a scope has not got yet and applies its service account" {
+  aws_without_role
+  export CLUSTER_NAME="test-cluster"
+  export CONTEXT='{"scope":{"id":"555","slug":"s","dimensions":null},"application":{"id":"123","slug":"a"},"account":{"id":"1","slug":"acc","organization_id":"9"},"namespace":{"id":"2","slug":"ns"}}'
   export IAM='{"ENABLED":true,"PREFIX":"p","ROLE":{"POLICIES":[]}}'
+
   run bash -c 'source "$SCRIPT"'
+
   assert_equal "$status" "0"
+  assert_contains "$(cat "$AWS_LOG")" "iam create-role --role-name p-555 --path /nullplatform/custom-scopes/"
+  assert_equal "$(jq -r .service_account_name "$APPLIED")" "p-555"
+  assert_equal "$(jq -r .k8s_namespace "$APPLIED")" "nullplatform"
+  assert_equal "$(jq -r .role_arn "$APPLIED")" "arn:aws:iam::123456789012:role/nullplatform/custom-scopes/p-555"
+  assert_contains "$output" "✅ Service account 'nullplatform/p-555' applied"
   assert_equal "$(ls "$OUTPUT_DIR" | wc -l | tr -d ' ')" "0"
+}
+
+@test "ensure_service_account: a scope that has its service account is left as it is" {
+  kubectl() {
+    echo "$*" >> "$BATS_TEST_TMPDIR/kubectl.log"
+    if [ "$1" = "get" ]; then echo "old-prefix-555"; fi
+    if [ "$1" = "apply" ]; then cp "$3" "$APPLIED"; fi
+    return 0
+  }
+  export -f kubectl
+  export IAM='{"ENABLED":true,"MODE":"pod_identity","PREFIX":"p","ROLE":{"BOUNDARY_ARN":"arn:aws:iam::123456789012:policy/boundary","POLICIES":[]}}'
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "0"
+  assert_contains "$(cat "$BATS_TEST_TMPDIR/kubectl.log")" "get serviceaccounts -n nullplatform -l scope_id=555"
+  [ ! -f "$APPLIED" ]
+  [[ "$output" != *"aws must not be called"* ]]
+}
+
+@test "ensure_service_account: irsa mode reuses the role of a scope that has no service account" {
+  aws_without_role
+  touch "$ROLE_CREATED"
+  export CLUSTER_NAME="test-cluster"
+  export CONTEXT='{"scope":{"id":"555","slug":"s","dimensions":null},"application":{"id":"123","slug":"a"},"account":{"id":"1","slug":"acc","organization_id":"9"},"namespace":{"id":"2","slug":"ns"}}'
+  export IAM='{"ENABLED":true,"PREFIX":"p","ROLE":{"POLICIES":[]}}'
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "already exists for scope 555, reusing it"
+  assert_equal "$(jq -r .service_account_name "$APPLIED")" "p-555"
+}
+
+@test "ensure_service_account: a role that cannot be created fails the deployment before any service account" {
+  aws_without_role
+  aws() {
+    case "$*" in
+      *"eks describe-cluster"*) echo "https://oidc.eks.us-east-1.amazonaws.com/id/ABCDEF1234567890" ;;
+      *"sts get-caller-identity"*) echo "123456789012" ;;
+      *"iam get-role"*) echo "An error occurred (NoSuchEntity)" >&2; return 254 ;;
+      *"iam create-role"*) echo "An error occurred (AccessDenied) when calling the CreateRole operation" >&2; return 254 ;;
+      *) return 0 ;;
+    esac
+  }
+  export -f aws
+  export CLUSTER_NAME="test-cluster"
+  export CONTEXT='{"scope":{"id":"555","slug":"s","dimensions":null},"application":{"id":"123","slug":"a"},"account":{"id":"1","slug":"acc","organization_id":"9"},"namespace":{"id":"2","slug":"ns"}}'
+  export IAM='{"ENABLED":true,"PREFIX":"p","ROLE":{"POLICIES":[]}}'
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "1"
+  assert_contains "$output" "❌ Failed to create IAM role 'p-555'"
+  [ ! -f "$APPLIED" ]
 }
 
 @test "ensure_service_account: gke mode builds np-<app>-<env> in the deployment's namespace" {
@@ -93,6 +191,9 @@ teardown() {
 }
 
 @test "ensure_service_account: leaves the shell options and ACTION of the next steps as they were" {
+  aws_without_role
+  export CLUSTER_NAME="test-cluster"
+  export CONTEXT='{"scope":{"id":"555","slug":"s","dimensions":{"environment":"Staging"}},"application":{"id":"123","slug":"a"},"account":{"id":"1","slug":"acc","organization_id":"9"},"namespace":{"id":"2","slug":"ns"}}'
   for iam in '{"ENABLED":false}' '{"ENABLED":true,"PREFIX":"p","ROLE":{"POLICIES":[]}}' '{"ENABLED":true,"MODE":"gke"}'; do
     export IAM="$iam"
     run bash -c 'export ACTION=apply; before="$-:$SHELLOPTS"; source "$SCRIPT"; echo "options:$([ "$-:$SHELLOPTS" = "$before" ] && echo same || echo "changed to $-:$SHELLOPTS")"; echo "action:$ACTION"; false; echo "a failing command did not stop the next step"'

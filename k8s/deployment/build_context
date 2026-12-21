@@ -222,37 +222,9 @@ PDB_MAX_UNAVAILABLE=$(get_config_value \
   --default "25%"
 )
 
-# IAM configuration - build from flat properties or use env var
-if [ -n "${IAM:-}" ]; then
-  IAM="$IAM"
-else
-  IAM_ENABLED_RAW=$(get_config_value \
-    --provider '.providers["scope-configurations"].security.iam_enabled' \
-    --default "false"
-  )
-  IAM_PREFIX=$(get_config_value \
-    --provider '.providers["scope-configurations"].security.iam_prefix' \
-    --default ""
-  )
-  IAM_POLICIES=$(get_config_value \
-    --provider '.providers["scope-configurations"].security.iam_policies | @json' \
-    --default "[]"
-  )
-  IAM_BOUNDARY=$(get_config_value \
-    --provider '.providers["scope-configurations"].security.iam_boundary_arn' \
-    --default ""
-  )
-
-  IAM=$(jq -n \
-    --argjson enabled "$IAM_ENABLED_RAW" \
-    --arg prefix "$IAM_PREFIX" \
-    --argjson policies "$IAM_POLICIES" \
-    --arg boundary "$IAM_BOUNDARY" \
-    '{ENABLED: $enabled, PREFIX: $prefix, ROLE: {POLICIES: $policies, BOUNDARY_ARN: $boundary}} |
-     if .ROLE.BOUNDARY_ARN == "" then .ROLE |= del(.BOUNDARY_ARN) else . end |
-     if .PREFIX == "" then del(.PREFIX) else . end')
-fi
-
+# IAM configuration: scope/build_context, sourced above, resolved $IAM
+# (utils/resolve_iam_config), so the scope's workflows and its deployments read
+# the same settings.
 IAM_ENABLED=$(echo "$IAM" | jq -r '.ENABLED // false')
 
 SERVICE_ACCOUNT_NAME=""
