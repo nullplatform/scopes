@@ -298,11 +298,11 @@ create_role_error() {
   exit 1
 }
 
-# The role is made sure of, not only created: the scope's create runs this once,
-# and so does every deployment (deployment/ensure_service_account), for a scope
-# created before IAM was turned on. A role that is already there is reused only
-# as this scope's own role, with the boundary and the trust it would be created
-# with, and it is left as it is: no policy is attached to it again.
+# The role is made sure of, not only created: a retried create and a deployment
+# of a scope that has no service account yet (deployment/ensure_service_account)
+# run this again. The role is created first and looked up only when it is
+# already there. It is then reused only as this scope's own role, with the
+# boundary and the trust it would be created with.
 existing_role_error() {
   log error "   ❌ IAM role '$ROLE_NAME' already exists and $1"
   log error ""
@@ -316,10 +316,30 @@ existing_role_error() {
   exit 1
 }
 
-ROLE_EXISTS=true
-EXISTING_ROLE=$(aws iam get-role --role-name "$ROLE_NAME" --output json 2>&1) || {
-  if [[ "$EXISTING_ROLE" != *"NoSuchEntity"* ]]; then
-    log error "   ❌ Failed to look up IAM role '$ROLE_NAME'${EXISTING_ROLE:+: $EXISTING_ROLE}"
+log debug "📝 Creating IAM role: $ROLE_NAME"
+
+CREATE_ROLE_ARGS=(
+  --role-name "$ROLE_NAME"
+  --path "$ROLE_PATH"
+  --assume-role-policy-document "file://$TRUST_POLICY_PATH"
+  --tags "${BASE_TAGS[@]}"
+  --no-paginate
+)
+
+if [[ -n "$BOUNDARY_ARN" && "$BOUNDARY_ARN" != "null" ]]; then
+  log debug "📋 Using permissions boundary: $BOUNDARY_ARN"
+  CREATE_ROLE_ARGS+=(--permissions-boundary "$BOUNDARY_ARN")
+fi
+
+ROLE_EXISTS=false
+CREATE_ROLE_OUT=$(aws iam create-role "${CREATE_ROLE_ARGS[@]}" 2>&1) || {
+  [[ "$CREATE_ROLE_OUT" == *"EntityAlreadyExists"* ]] || create_role_error
+  ROLE_EXISTS=true
+}
+
+if [[ "$ROLE_EXISTS" == "true" ]]; then
+  EXISTING_ROLE=$(aws iam get-role --role-name "$ROLE_NAME" --output json 2>&1) || {
+    log error "   ❌ IAM role '$ROLE_NAME' already exists and could not be read${EXISTING_ROLE:+: $EXISTING_ROLE}"
     log error ""
     log error "💡 Possible causes:"
     log error "   The agent lacks iam:GetRole or AWS credentials have expired"
@@ -328,11 +348,8 @@ EXISTING_ROLE=$(aws iam get-role --role-name "$ROLE_NAME" --output json 2>&1) ||
     log error "   • Verify IAM permissions for the agent role"
     log error ""
     exit 1
-  fi
-  ROLE_EXISTS=false
-}
+  }
 
-if [[ "$ROLE_EXISTS" == "true" ]]; then
   if [[ "$IAM_MODE" == "irsa" ]]; then
     EXPECTED_TRUST=$(jq -c '.Statement[0] | {principal: .Principal.Federated, subject: (.Condition.StringEquals | to_entries[] | select(.key | endswith(":sub")) | .value)}' "$TRUST_POLICY_PATH")
   else
@@ -373,22 +390,6 @@ if [[ "$ROLE_EXISTS" == "true" ]]; then
   ROLE_ARN=$(echo "$EXISTING_ROLE" | jq -r '.Role.Arn')
   log info "   ✅ IAM role '$ROLE_NAME' already exists for scope $SCOPE_ID, reusing it"
 else
-  log debug "📝 Creating IAM role: $ROLE_NAME"
-
-  CREATE_ROLE_ARGS=(
-    --role-name "$ROLE_NAME"
-    --path "$ROLE_PATH"
-    --assume-role-policy-document "file://$TRUST_POLICY_PATH"
-    --tags "${BASE_TAGS[@]}"
-    --no-paginate
-  )
-
-  if [[ -n "$BOUNDARY_ARN" && "$BOUNDARY_ARN" != "null" ]]; then
-    log debug "📋 Using permissions boundary: $BOUNDARY_ARN"
-    CREATE_ROLE_ARGS+=(--permissions-boundary "$BOUNDARY_ARN")
-  fi
-
-  CREATE_ROLE_OUT=$(aws iam create-role "${CREATE_ROLE_ARGS[@]}" 2>&1) || create_role_error
   [[ -n "$CREATE_ROLE_OUT" ]] && echo "$CREATE_ROLE_OUT"
   ROLE_ARN=$(echo "$CREATE_ROLE_OUT" | jq -r '.Role.Arn // empty' 2>/dev/null) || ROLE_ARN=""
   log info "   ✅ IAM role created successfully"
@@ -396,10 +397,9 @@ else
   rm "$TRUST_POLICY_PATH"
 fi
 
+# Attaching is repeatable, so a role reused after a failed attempt ends with the
+# configured policies too.
 POLICIES_COUNT=$(echo "$IAM" | jq '.ROLE.POLICIES | length // 0')
-if [[ "$ROLE_EXISTS" == "true" ]]; then
-  POLICIES_COUNT=0
-fi
 for ((i=0; i<$POLICIES_COUNT; i++)); do
   POLICY_TYPE=$(echo "$IAM" | jq -r ".ROLE.POLICIES[$i].TYPE")
   POLICY_VALUE=$(echo "$IAM" | jq -r ".ROLE.POLICIES[$i].VALUE")
@@ -459,16 +459,6 @@ for ((i=0; i<$POLICIES_COUNT; i++)); do
 done
 
 if [[ "$IAM_MODE" == "pod_identity" ]]; then
-  EXISTING_ASSOCIATIONS=$(aws eks list-pod-identity-associations \
-    --cluster-name "$CLUSTER_NAME" \
-    --namespace "$NAMESPACE" \
-    --service-account "$ROLE_NAME" \
-    --query 'associations[].associationId' --output text 2>/dev/null) || EXISTING_ASSOCIATIONS=""
-  if [[ -n "$EXISTING_ASSOCIATIONS" && "$EXISTING_ASSOCIATIONS" != "None" ]]; then
-    log info "   ✅ Pod identity association of '$NAMESPACE/$ROLE_NAME' already exists, reusing it"
-    return 0
-  fi
-
   ASSOCIATION_TAGS=$(printf '%s\n' "${BASE_TAGS[@]}" | jq -cRn '[inputs | capture("^Key=(?<key>[^,]*),Value=(?<value>.*)$")] | from_entries')
 
   log debug "📝 Creating pod identity association for service account: $NAMESPACE/$ROLE_NAME"
@@ -478,6 +468,10 @@ if [[ "$IAM_MODE" == "pod_identity" ]]; then
     --service-account "$ROLE_NAME" \
     --role-arn "$ROLE_ARN" \
     --tags "$ASSOCIATION_TAGS" 2>&1) || {
+    if [[ "$ROLE_EXISTS" == "true" && "$ASSOCIATION_OUT" == *"ResourceInUseException"* ]]; then
+      log info "   ✅ Pod identity association of '$NAMESPACE/$ROLE_NAME' already exists, reusing it"
+      return 0
+    fi
     log error "   ❌ Failed to create pod identity association for '$NAMESPACE/$ROLE_NAME'${ASSOCIATION_OUT:+: $ASSOCIATION_OUT}"
     log error ""
     log error "💡 Possible causes:"

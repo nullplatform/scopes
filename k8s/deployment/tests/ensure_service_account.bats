@@ -71,6 +71,10 @@ aws_without_role() {
           return 254
         fi ;;
       *"iam create-role"*)
+        if [ -f "$ROLE_CREATED" ]; then
+          echo "An error occurred (EntityAlreadyExists) when calling the CreateRole operation" >&2
+          return 254
+        fi
         touch "$ROLE_CREATED"
         echo '{"Role":{"Arn":"arn:aws:iam::123456789012:role/nullplatform/custom-scopes/p-555"}}' ;;
       *) return 0 ;;
@@ -96,7 +100,25 @@ aws_without_role() {
   assert_equal "$(ls "$OUTPUT_DIR" | wc -l | tr -d ' ')" "0"
 }
 
-@test "ensure_service_account: irsa mode reuses the role a scope already has" {
+@test "ensure_service_account: a scope that has its service account is left as it is" {
+  kubectl() {
+    echo "$*" >> "$BATS_TEST_TMPDIR/kubectl.log"
+    if [ "$1" = "get" ]; then echo "old-prefix-555"; fi
+    if [ "$1" = "apply" ]; then cp "$3" "$APPLIED"; fi
+    return 0
+  }
+  export -f kubectl
+  export IAM='{"ENABLED":true,"MODE":"pod_identity","PREFIX":"p","ROLE":{"BOUNDARY_ARN":"arn:aws:iam::123456789012:policy/boundary","POLICIES":[]}}'
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "0"
+  assert_contains "$(cat "$BATS_TEST_TMPDIR/kubectl.log")" "get serviceaccounts -n nullplatform -l scope_id=555"
+  [ ! -f "$APPLIED" ]
+  [[ "$output" != *"aws must not be called"* ]]
+}
+
+@test "ensure_service_account: irsa mode reuses the role of a scope that has no service account" {
   aws_without_role
   touch "$ROLE_CREATED"
   export CLUSTER_NAME="test-cluster"
@@ -106,7 +128,6 @@ aws_without_role() {
   run bash -c 'source "$SCRIPT"'
 
   assert_equal "$status" "0"
-  [[ "$(cat "$AWS_LOG")" != *"iam create-role"* ]]
   assert_contains "$output" "already exists for scope 555, reusing it"
   assert_equal "$(jq -r .service_account_name "$APPLIED")" "p-555"
 }

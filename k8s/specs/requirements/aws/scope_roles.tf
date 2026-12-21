@@ -209,6 +209,7 @@ resource "aws_iam_policy" "nullplatform_scope_roles_policy" {
           "iam:CreateRole",
           "iam:DeleteRole",
           "iam:UpdateRole",
+          "iam:UpdateRoleDescription",
           "iam:TagRole",
           "iam:UntagRole",
           "iam:UpdateAssumeRolePolicy",

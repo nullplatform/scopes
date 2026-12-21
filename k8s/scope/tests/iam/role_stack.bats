@@ -18,6 +18,7 @@ setup() {
   export CLUSTER_NAME="test-cluster"
   export OUTPUT_DIR="$(mktemp -d)"
   export ROLE_STACK_POLL_SECONDS=0
+  unset ROLE_STACK_WAIT_SECONDS
   export CONTEXT='{"k8s_namespace": "test-ns", "scope": {"id": "123"}}'
   export IAM='{"ENABLED": "true", "PREFIX": "nullplatform-scopes", "STACK": {"TEMPLATE_URL": "https://example-bucket.s3.us-east-1.amazonaws.com/scope-role.yaml", "ROLE_ARN": "arn:aws:iam::123456789012:role/stack-role"}}'
 
@@ -197,7 +198,7 @@ states() {
 }
 
 @test "role stack: delete detaches the policies and deletes the stack, not the role" {
-  states "$(stack CREATE_COMPLETE)" "$(stack DELETE_IN_PROGRESS)" none
+  states "$(stack CREATE_COMPLETE)" "$(stack CREATE_COMPLETE)" "$(stack DELETE_IN_PROGRESS)" none
 
   run bash -c 'source "$DELETE"'
 
@@ -246,4 +247,16 @@ states() {
 
   assert_equal "$status" "0"
   assert_contains "$output" "HEARTBEAT role-stack 0 180 CREATE_IN_PROGRESS"
+}
+
+@test "role stack: delete leaves a role that no stack created, and says so" {
+  states none
+
+  run bash -c 'source "$DELETE"'
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "IAM role 'nullplatform-scopes-123' was not created by a role stack, leaving it in place"
+  [[ "$(cat "$AWS_LOG")" != *"iam detach-role-policy"* ]]
+  [[ "$(cat "$AWS_LOG")" != *"iam delete-role"* ]]
+  [[ "$(cat "$AWS_LOG")" != *"cloudformation delete-stack"* ]]
 }

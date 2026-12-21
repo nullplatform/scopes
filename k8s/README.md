@@ -196,7 +196,37 @@ The `IAM` block in `values.yaml` also accepts:
 - `PATH`: the IAM path the role is created under, e.g. `/nullplatform/apps/`. It must start and end with `/`; the default is `/nullplatform/custom-scopes/`. It applies to roles created after it changes.
 - `TAGS`: additional tags for the role (and the pod identity association). A value with `{` is a pattern rendered by the same engine; any other value is used as is. A key that nullplatform already sets (`scope_id`, `application`, a dimension, …) is rejected.
 
-- `STACK`: creates the role of each scope with CloudFormation instead of IAM calls (`IAM.MODE: irsa` only). `TEMPLATE_URL` is the URL of the role template and `ROLE_ARN` the service role CloudFormation uses; both are outputs of [`specs/requirements/aws`](./specs/requirements/aws) with `scope_roles_enabled = true` (`scope_roles_template_url`, `scope_roles_stack_role_arn`). The agent asks for the stack `np-scope-role-<scope id>` with the scope id and the namespace, and waits for it. The template fixes the rest: the name `<prefix>-<scope id>` (`IAM.PREFIX` must be the module's `scope_roles_name_prefix`), the path, the permissions boundary, a trust for the service account `<namespace>/<prefix>-<scope id>` of the cluster, and the tags `scope_id` and `managed-by`. The role has no permissions: `ROLE` and `TAGS` are not used, and each service linked to the scope attaches its own policy. Deleting the scope detaches what is attached and deletes the stack. With `STACK` the agent's permissions role can create and delete those stacks only, from that template and with that service role; it cannot create, tag or change roles or attach policies. A scope whose namespace changes needs its stack deleted so the role is created again for the new namespace.
+- `STACK`: creates the role of each scope with CloudFormation instead of IAM calls (`IAM.MODE: irsa` only). The role has no permissions: each service linked to the scope attaches its own policy, and `ROLE` and `TAGS` are not used.
+
+  Set it up with [`specs/requirements/aws`](./specs/requirements/aws):
+
+  ```hcl
+  scope_roles_enabled           = true
+  scope_roles_template_bucket   = "<existing private S3 bucket in the provider's region>"
+  scope_roles_oidc_provider_arn = "<ARN of the cluster's IAM OIDC provider>"
+  scope_roles_boundary_arn      = "<ARN of the permissions boundary of the scope roles>"
+  ```
+
+  and in the agent's values, with the module's outputs:
+
+  ```yaml
+  IAM:
+    ENABLED: true
+    PREFIX: nullplatform-scopes   # the module's scope_roles_name_prefix
+    STACK:
+      TEMPLATE_URL: <scope_roles_template_url>
+      ROLE_ARN: <scope_roles_stack_role_arn>
+  ```
+
+  `STACK` is read from the agent's values only, not from the scope-configurations provider.
+
+  - The agent asks for the stack `np-scope-role-<scope id>` with the scope id and the namespace, and waits for it. The template fixes the rest: the name `<prefix>-<scope id>`, the path, the permissions boundary, a trust for the service account `<namespace>/<prefix>-<scope id>` of the cluster, and the tags `scope_id` and `managed-by`.
+  - The permissions boundary caps what any linked service can grant, so it must allow what the services you link need (for a queue: its send and receive actions, and the key actions when the queue has its own key).
+  - `PREFIX` must be the module's `scope_roles_name_prefix`. With another value the scope fails after its stack is created, naming both.
+  - Deleting the scope detaches what is attached to the role and deletes the stack.
+  - With `scope_roles_enabled` the agent's permissions role can create and delete those stacks only, from that template and with that service role. It cannot create, tag or change roles or attach policies, so `STACK` must be set once the module is applied.
+  - Scopes created before `STACK` keep their role and service account, and their deployments do not change. They are not reached by services that attach policies to stack roles; create the scope again to move it. When such a scope is deleted its role is left in place with a warning, for an administrator to delete.
+  - A scope whose namespace changes needs its stack deleted so the role is created again for the new namespace.
 
 #### Assuming an IAM role for AWS operations
 

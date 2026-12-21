@@ -102,6 +102,23 @@ if [[ "$TRUSTED_SERVICES" == *"pods.eks.amazonaws.com"* ]]; then
   done
 fi
 
+# A role from before IAM.STACK has no stack, and the permissions for IAM.STACK
+# do not let the agent change a role the template did not create.
+if role_stack_enabled; then
+  role_stack_wait || true
+  if [[ -z "$ROLE_STACK" && -z "$ROLE_STACK_ERROR" ]]; then
+    log warn "   ⚠️  IAM role '$ROLE_NAME' was not created by a role stack, leaving it in place"
+    log warn ""
+    log warn "💡 Possible causes:"
+    log warn "   The scope was created before IAM.STACK was set"
+    log warn ""
+    log warn "🔧 How to fix:"
+    log warn "   • Ask an administrator to delete the role: aws iam delete-role --role-name $ROLE_NAME"
+    log warn ""
+    return 0
+  fi
+fi
+
 log debug "📝 Detaching managed policies..."
 aws iam list-attached-role-policies --role-name "$ROLE_NAME" --query 'AttachedPolicies[].PolicyArn' --output text | \
 tr '\t' '\n' | while read policy_arn; do
