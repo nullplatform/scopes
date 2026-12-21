@@ -33,6 +33,9 @@ configuration:
   DEPLOYMENT_MAX_WAIT_IN_SECONDS: 600
   KUBECTL_DELETE_TIMEOUT_SECONDS: 300
   NAMING_MAX_LENGTH: 46
+# Asset name given to a scope created without one (from the UI): the build
+# asset its deployments take. Never replaces a name already set.
+  DEFAULT_ASSET_NAME: main
   DEPLOYMENT_TEMPLATE: "$SERVICE_PATH/deployment/templates/deployment.yaml.tpl"
   SECRET_TEMPLATE: "$SERVICE_PATH/deployment/templates/secret.yaml.tpl"
   SECRET_FILES_TEMPLATE: "$SERVICE_PATH/deployment/templates/secret-files.yaml.tpl"

@@ -1,0 +1,51 @@
+#!/bin/bash
+
+# Gives the scope an asset name when it has none.
+#
+# A deployment takes the build asset the scope names in asset_name. Scopes
+# created from the UI for scope types run by the agent are created without one,
+# and their first deployment is refused with "Asset name is required". This step
+# sets DEFAULT_ASSET_NAME (values.yaml, "main" by default, the name CI gives the
+# asset of a single-asset application) and never changes a name already set.
+#
+# Not being able to set it does not fail the scope: the step warns and says how
+# to set it by hand.
+
+ASSET_NAME=$(echo "$CONTEXT" | jq -r '.scope.asset_name // empty')
+
+if [[ -z "$ASSET_NAME" ]]; then
+  # The action context may not carry the field: read the scope itself before
+  # deciding it has none.
+  SCOPE_JSON=$(np scope read --id "$SCOPE_ID" --format json 2>&1)
+  if ! echo "$SCOPE_JSON" | jq -e '.id' >/dev/null 2>&1; then
+    log warn "⚠️  Could not read scope $SCOPE_ID to check its asset name: $SCOPE_JSON"
+    log warn "🔧 If its first deployment fails with 'Asset name is required', set it by hand:"
+    log warn "   np scope patch --id $SCOPE_ID --body '{\"asset_name\":\"<asset name>\"}'"
+    return 0
+  fi
+  ASSET_NAME=$(echo "$SCOPE_JSON" | jq -r '.asset_name // empty')
+fi
+
+if [[ -n "$ASSET_NAME" ]]; then
+  log debug "📋 Scope $SCOPE_ID already has asset name '$ASSET_NAME'"
+  return 0
+fi
+
+DEFAULT_ASSET_NAME="${DEFAULT_ASSET_NAME:-main}"
+
+log debug "📝 Setting asset name '$DEFAULT_ASSET_NAME' on scope $SCOPE_ID..."
+PATCH_BODY=$(jq -cn --arg name "$DEFAULT_ASSET_NAME" '{asset_name: $name}')
+# np can print an API error and still exit 0: the error key is checked as well.
+if ! PATCH_OUTPUT=$(np scope patch --id "$SCOPE_ID" --body "$PATCH_BODY" --format json 2>&1) ||
+  echo "$PATCH_OUTPUT" | jq -e 'objects | has("error") or has("code")' >/dev/null 2>&1; then
+  log warn "⚠️  Could not set asset name '$DEFAULT_ASSET_NAME' on scope $SCOPE_ID: $PATCH_OUTPUT"
+  log warn "🔧 Set it by hand before the first deployment:"
+  log warn "   np scope patch --id $SCOPE_ID --body '$PATCH_BODY'"
+  return 0
+fi
+
+CONTEXT=$(echo "$CONTEXT" | jq --arg name "$DEFAULT_ASSET_NAME" '.scope.asset_name = $name')
+export CONTEXT
+
+np_scope_output asset_name "$(jq -cn --arg name "$DEFAULT_ASSET_NAME" '$name')"
+log info "✅ Scope asset name set to '$DEFAULT_ASSET_NAME'"

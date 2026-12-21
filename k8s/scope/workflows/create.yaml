@@ -65,6 +65,12 @@ steps:
         type: environment
       - name: ALB_AUTOCREATED
         type: environment
+  - name: ensure asset name
+    type: script
+    file: "$SERVICE_PATH/scope/ensure_asset_name"
+    trace:
+      key: set-asset-name
+      title: Set asset name
   - name: apply autocreated ingress
     type: script
     file: "$SERVICE_PATH/apply_templates"

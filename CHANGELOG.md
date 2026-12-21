@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+- Fix: creating a k8s or scheduled task scope without an asset name sets `DEFAULT_ASSET_NAME` (values.yaml, `main` by default), so its first deployment can pick the build asset. A scope created from the UI had none and could not be deployed until it was set by hand. A name already set is never changed, and a scope whose name cannot be set is still created, with a warning that says how to set it.
 - k8s scope metrics pick their source from the organization's metrics provider: a Datadog provider (`credentials.api_key`) queries Datadog, a Prometheus one (`server.url`) queries Prometheus, from the same `scopes/containers` image. The `containers-datadog` image is no longer published: an agent that ran it pins `scopes/containers` with no `NP_OVERRIDES_PATH`. `datadog/` stays as a deprecated compatibility overlay that forces the Datadog source, so legacy channels passing `--overrides-path=.../datadog` keep working unchanged
 
 ## [1.23.0] - 2026-12-15
