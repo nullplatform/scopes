@@ -1,0 +1,91 @@
+#!/bin/bash
+# The role of a scope as a CloudFormation stack.
+#
+# With IAM.STACK set, the role is not created with IAM calls: CloudFormation
+# creates it from the template at IAM.STACK.TEMPLATE_URL, using the service role
+# IAM.STACK.ROLE_ARN. The template fixes the role's name, path, trust,
+# permissions boundary and tags, and takes only the scope id and the namespace.
+# The role has no permissions: IAM.ROLE and IAM.TAGS do not apply.
+#
+# Sourced by create_role and delete_role. Expects: IAM, SCOPE_ID, log.
+
+ROLE_STACK_NAME_PREFIX="np-scope-role"
+ROLE_STACK_WAIT_SECONDS="${ROLE_STACK_WAIT_SECONDS:-180}"
+ROLE_STACK_POLL_SECONDS="${ROLE_STACK_POLL_SECONDS:-3}"
+
+role_stack_enabled() {
+  [[ -n "$(echo "${IAM:-null}" | jq -r '.STACK.TEMPLATE_URL // empty')" ]]
+}
+
+role_stack_name() {
+  echo "$ROLE_STACK_NAME_PREFIX-$SCOPE_ID"
+}
+
+# Sets ROLE_STACK to the stack's description, or to "" when there is none.
+# Returns non-zero, with the error in ROLE_STACK_ERROR, when it cannot tell.
+role_stack_read() {
+  local out
+  ROLE_STACK=""
+  ROLE_STACK_ERROR=""
+  if out=$(aws cloudformation describe-stacks --stack-name "$(role_stack_name)" --output json 2>&1); then
+    ROLE_STACK=$(echo "$out" | jq -c '.Stacks[0] // empty')
+    return 0
+  fi
+  if [[ "$out" == *"does not exist"* ]]; then
+    return 0
+  fi
+  ROLE_STACK_ERROR="$out"
+  return 1
+}
+
+role_stack_status() {
+  echo "$ROLE_STACK" | jq -r '.StackStatus // empty'
+}
+
+role_stack_output() {
+  echo "$ROLE_STACK" | jq -r --arg key "$1" '[.Outputs[]? | select(.OutputKey == $key) | .OutputValue][0] // empty'
+}
+
+role_stack_parameter() {
+  echo "$ROLE_STACK" | jq -r --arg key "$1" '[.Parameters[]? | select(.ParameterKey == $key) | .ParameterValue][0] // empty'
+}
+
+# Waits until the stack leaves its *_IN_PROGRESS status. Leaves the last
+# description in ROLE_STACK ("" once a deleted stack is gone).
+role_stack_wait() {
+  local waited=0
+  while true; do
+    role_stack_read || return 1
+    if [[ -z "$ROLE_STACK" || "$(role_stack_status)" != *"_IN_PROGRESS" ]]; then
+      return 0
+    fi
+    if (( waited >= ROLE_STACK_WAIT_SECONDS )); then
+      ROLE_STACK_ERROR="stack '$(role_stack_name)' is still $(role_stack_status) after ${ROLE_STACK_WAIT_SECONDS}s"
+      return 1
+    fi
+    if command -v np_scope_wait_heartbeat >/dev/null 2>&1; then
+      np_scope_wait_heartbeat "role-stack" "$waited" "$ROLE_STACK_WAIT_SECONDS" "$(role_stack_status)"
+    fi
+    sleep "$ROLE_STACK_POLL_SECONDS"
+    waited=$((waited + ROLE_STACK_POLL_SECONDS))
+  done
+}
+
+# The reason CloudFormation gave for the first resource that failed.
+role_stack_failure_reason() {
+  aws cloudformation describe-stack-events --stack-name "$(role_stack_name)" --output json 2>/dev/null \
+    | jq -r '[.StackEvents[]? | select(.ResourceStatus | endswith("_FAILED")) | .ResourceStatusReason // empty] | last // empty' 2>/dev/null || true
+}
+
+role_stack_delete() {
+  local out
+  out=$(aws cloudformation delete-stack --stack-name "$(role_stack_name)" 2>&1) || {
+    ROLE_STACK_ERROR="$out"
+    return 1
+  }
+  role_stack_wait || return 1
+  if [[ -n "$ROLE_STACK" ]]; then
+    ROLE_STACK_ERROR="stack '$(role_stack_name)' is $(role_stack_status): $(role_stack_failure_reason)"
+    return 1
+  fi
+}

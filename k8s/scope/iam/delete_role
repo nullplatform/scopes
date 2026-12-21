@@ -2,6 +2,7 @@
 
 set -euo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/role_stack"
 
 IAM=${IAM-"{}"}
 
@@ -17,10 +18,29 @@ if [[ "$(echo "$IAM" | jq -r '.MODE // "irsa"')" == "gke" ]]; then
   return
 fi
 
+# With IAM.STACK the role belongs to a stack: what is attached to the role is
+# removed here, and the role goes away with its stack.
+delete_role_stack() {
+  role_stack_enabled || return 0
+  role_stack_wait && [[ -z "$ROLE_STACK" ]] && return 0
+  log debug "📝 Deleting the role stack: $(role_stack_name)"
+  if [[ -z "$ROLE_STACK_ERROR" ]] && role_stack_delete; then
+    log info "   ✅ IAM role stack deleted: $(role_stack_name)"
+    return 0
+  fi
+  log warn "   ⚠️  Failed to delete the role stack '$(role_stack_name)': $ROLE_STACK_ERROR"
+  log warn ""
+  log warn "🔧 How to fix:"
+  log warn "   • Check the stack: aws cloudformation describe-stack-events --stack-name $(role_stack_name)"
+  log warn "   • Ask an administrator to delete it"
+  log warn ""
+}
+
 log debug "🔍 Looking for IAM role: $SERVICE_ACCOUNT_NAME"
 ROLE_ARN=$(aws iam get-role --role-name "$SERVICE_ACCOUNT_NAME" --query 'Role.Arn' --output text 2>&1) || {
   if [[ "$ROLE_ARN" == *"NoSuchEntity"* ]] && [[ "$ROLE_ARN" == *"cannot be found"* ]]; then
     log debug "📋 IAM role '$SERVICE_ACCOUNT_NAME' does not exist, skipping role deletion"
+    delete_role_stack
     return 0
   fi
 
@@ -101,6 +121,12 @@ tr '\t' '\n' | while read policy_name; do
     log info "   ✅ Deleted inline policy: $policy_name"
   fi
 done
+
+if role_stack_enabled; then
+  delete_role_stack
+  log info "   ✅ IAM role deletion completed"
+  return 0
+fi
 
 log debug "📝 Deleting IAM role: $ROLE_NAME"
 aws iam delete-role --role-name "$ROLE_NAME" 2>&1 || {

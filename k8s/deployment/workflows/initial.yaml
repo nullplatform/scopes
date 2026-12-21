@@ -91,6 +91,10 @@ steps:
     type: script
     file: "$SERVICE_PATH/deployment/ensure_service_account"
     trace: false
+  - name: scope identity
+    type: script
+    file: "$SERVICE_PATH/scope/iam/scope_identity"
+    trace: false
   - name: create deployment
     type: script
     file: "$SERVICE_PATH/deployment/build_deployment"

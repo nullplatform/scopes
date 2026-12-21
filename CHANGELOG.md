@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+- k8s scopes can get their IAM role from a CloudFormation stack with `IAM.STACK` (`TEMPLATE_URL` and `ROLE_ARN`, `IAM.MODE: irsa`): the agent asks for the stack `np-scope-role-<scope id>` and CloudFormation creates the role from a fixed template, with no permissions, the permissions boundary, and a trust for the scope's service account only. The agent needs no permission to create or change roles. `IAM.ROLE` and `IAM.TAGS` do not apply to these roles: the services linked to the scope attach their policies. The requirements module creates the template, the service role and the agent's permissions with `scope_roles_enabled`. Without `IAM.STACK` roles are created as before
+- With IAM on, a k8s deployment makes sure the scope's IAM role and service account exist, so a scope created before IAM was turned on gets them on its next deployment. An existing role is reused only when it is tagged with the scope's id and has the expected permissions boundary and trust; otherwise the deployment fails with the reason
+- k8s scopes with IAM on publish the identity they run as in the `scope_identity` attribute of the scope's service (`namespace`, `name`, `role_arn`), on creation and on every deployment
+- The trust of an IAM role created for a k8s scope in `IAM.MODE: irsa` also requires the `sts.amazonaws.com` audience
 - k8s scope metrics pick their source from the organization's metrics provider: a Datadog provider (`credentials.api_key`) queries Datadog, a Prometheus one (`server.url`) queries Prometheus, from the same `scopes/containers` image. The `containers-datadog` image is no longer published: an agent that ran it pins `scopes/containers` with no `NP_OVERRIDES_PATH`. `datadog/` stays as a deprecated compatibility overlay that forces the Datadog source, so legacy channels passing `--overrides-path=.../datadog` keep working unchanged
 
 ## [1.23.0] - 2026-12-15

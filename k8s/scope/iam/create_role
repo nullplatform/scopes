@@ -3,6 +3,7 @@
 set -euo pipefail
 
 source "$(dirname "${BASH_SOURCE[0]}")/../../utils/resolve_iam_role_name"
+source "$(dirname "${BASH_SOURCE[0]}")/role_stack"
 
 IAM=${IAM-"{}"}
 
@@ -41,6 +42,92 @@ fi
 NAMESPACE=$(echo "$CONTEXT" | jq -r .k8s_namespace)
 resolve_iam_role_name "$(echo "$IAM" | jq -r .PREFIX)" "$SCOPE_ID" "$NAMESPACE" || exit 1
 ROLE_NAME="$IAM_ROLE_NAME"
+
+if role_stack_enabled; then
+  STACK_NAME=$(role_stack_name)
+  STACK_TEMPLATE_URL=$(echo "$IAM" | jq -r '.STACK.TEMPLATE_URL')
+  STACK_ROLE_ARN=$(echo "$IAM" | jq -r '.STACK.ROLE_ARN // empty')
+
+  role_stack_error() {
+    log error "   ❌ $1"
+    log error ""
+    log error "💡 Possible causes:"
+    log error "   $2"
+    log error ""
+    log error "🔧 How to fix:"
+    log error "   • Check the stack: aws cloudformation describe-stack-events --stack-name $STACK_NAME"
+    log error "   • $3"
+    log error ""
+    exit 1
+  }
+
+  if [[ "$IAM_MODE" != "irsa" ]]; then
+    role_stack_error "IAM.STACK cannot be used with IAM.MODE $IAM_MODE" \
+      "The role template trusts a service account through the cluster's OIDC provider" \
+      "Set IAM.MODE to irsa, or remove IAM.STACK"
+  fi
+  if [[ -z "$STACK_ROLE_ARN" ]]; then
+    role_stack_error "IAM.STACK.ROLE_ARN is not set" \
+      "IAM.STACK.TEMPLATE_URL is set without the service role CloudFormation must use" \
+      "Set IAM.STACK.ROLE_ARN to the role of the requirements module (scope_roles_stack_role_arn)"
+  fi
+
+  log debug "🔍 Looking for the role stack: $STACK_NAME"
+  role_stack_wait || role_stack_error "Failed to read stack '$STACK_NAME': $ROLE_STACK_ERROR" \
+    "The agent lacks cloudformation:DescribeStacks on the stack, or AWS credentials have expired" \
+    "Verify the permissions of the agent role"
+
+  if [[ -n "$ROLE_STACK" && "$(role_stack_status)" != "CREATE_COMPLETE" ]]; then
+    log debug "📝 Removing stack '$STACK_NAME' left in $(role_stack_status)"
+    role_stack_delete || role_stack_error "Failed to remove stack '$STACK_NAME': $ROLE_STACK_ERROR" \
+      "A previous attempt to create the role failed and its stack could not be removed" \
+      "Ask an administrator to delete the stack, then retry"
+  fi
+
+  if [[ -z "$ROLE_STACK" ]]; then
+    log debug "📝 Creating IAM role '$ROLE_NAME' with stack: $STACK_NAME"
+    CREATE_STACK_OUT=$(aws cloudformation create-stack \
+      --stack-name "$STACK_NAME" \
+      --template-url "$STACK_TEMPLATE_URL" \
+      --role-arn "$STACK_ROLE_ARN" \
+      --parameters "ParameterKey=ScopeId,ParameterValue=$SCOPE_ID" "ParameterKey=Namespace,ParameterValue=$NAMESPACE" \
+      --capabilities CAPABILITY_NAMED_IAM \
+      --output json 2>&1) || {
+      # A deployment of the same scope may have asked for it at the same time.
+      [[ "$CREATE_STACK_OUT" == *"AlreadyExists"* ]] || role_stack_error "Failed to create stack '$STACK_NAME': $CREATE_STACK_OUT" \
+        "The agent may only create this stack from the template and with the service role of the requirements module" \
+        "Check IAM.STACK.TEMPLATE_URL and IAM.STACK.ROLE_ARN against the outputs of the requirements module"
+    }
+    role_stack_wait || role_stack_error "Failed to read stack '$STACK_NAME': $ROLE_STACK_ERROR" \
+      "The stack took too long or could not be read" \
+      "Retry once the stack has finished"
+    if [[ "$(role_stack_status)" != "CREATE_COMPLETE" ]]; then
+      STACK_FAILURE=$(role_stack_failure_reason)
+      role_stack_error "Stack '$STACK_NAME' ended as $(role_stack_status)${STACK_FAILURE:+: $STACK_FAILURE}" \
+        "A role named '$ROLE_NAME' may already exist outside the stack, or the template rejected the scope id or the namespace" \
+        "Ask an administrator to remove a role that is not in use, then retry"
+    fi
+    log info "   ✅ IAM role created successfully"
+  else
+    log info "   ✅ IAM role stack '$STACK_NAME' already exists for scope $SCOPE_ID, reusing it"
+  fi
+
+  STACK_ROLE_NAME=$(role_stack_output RoleName)
+  if [[ "$STACK_ROLE_NAME" != "$ROLE_NAME" ]]; then
+    role_stack_error "Stack '$STACK_NAME' created role '$STACK_ROLE_NAME', but the service account of the scope is '$ROLE_NAME'" \
+      "IAM.PREFIX does not match the prefix of the role template" \
+      "Set IAM.PREFIX to the scope_roles_name_prefix of the requirements module"
+  fi
+  STACK_NAMESPACE=$(role_stack_parameter Namespace)
+  if [[ "$STACK_NAMESPACE" != "$NAMESPACE" ]]; then
+    role_stack_error "The role of stack '$STACK_NAME' trusts namespace '$STACK_NAMESPACE', but the scope runs in '$NAMESPACE'" \
+      "The namespace of the scope changed after its role was created" \
+      "Delete the scope's role stack so it is created again for '$NAMESPACE'"
+  fi
+
+  ROLE_ARN=$(role_stack_output RoleArn)
+  return 0
+fi
 
 if [[ "$IAM_MODE" == "irsa" ]]; then
   log debug "🔍 Getting EKS OIDC provider for cluster: $CLUSTER_NAME"
@@ -99,7 +186,8 @@ cat > "$TRUST_POLICY_PATH" <<EOF
       "Action": "sts:AssumeRoleWithWebIdentity",
       "Condition": {
         "StringEquals": {
-          "${OIDC_PROVIDER}:sub": "system:serviceaccount:${NAMESPACE}:${ROLE_NAME}"
+          "${OIDC_PROVIDER}:sub": "system:serviceaccount:${NAMESPACE}:${ROLE_NAME}",
+          "${OIDC_PROVIDER}:aud": "sts.amazonaws.com"
         }
       }
     }
@@ -210,28 +298,108 @@ create_role_error() {
   exit 1
 }
 
-log debug "📝 Creating IAM role: $ROLE_NAME"
+# The role is made sure of, not only created: the scope's create runs this once,
+# and so does every deployment (deployment/ensure_service_account), for a scope
+# created before IAM was turned on. A role that is already there is reused only
+# as this scope's own role, with the boundary and the trust it would be created
+# with, and it is left as it is: no policy is attached to it again.
+existing_role_error() {
+  log error "   ❌ IAM role '$ROLE_NAME' already exists and $1"
+  log error ""
+  log error "💡 Possible causes:"
+  log error "   $2"
+  log error ""
+  log error "🔧 How to fix:"
+  log error "   • Check the role: aws iam get-role --role-name $ROLE_NAME"
+  log error "   • $3"
+  log error ""
+  exit 1
+}
 
-CREATE_ROLE_ARGS=(
-  --role-name "$ROLE_NAME"
-  --path "$ROLE_PATH"
-  --assume-role-policy-document "file://$TRUST_POLICY_PATH"
-  --tags "${BASE_TAGS[@]}"
-  --no-paginate
-)
+ROLE_EXISTS=true
+EXISTING_ROLE=$(aws iam get-role --role-name "$ROLE_NAME" --output json 2>&1) || {
+  if [[ "$EXISTING_ROLE" != *"NoSuchEntity"* ]]; then
+    log error "   ❌ Failed to look up IAM role '$ROLE_NAME'${EXISTING_ROLE:+: $EXISTING_ROLE}"
+    log error ""
+    log error "💡 Possible causes:"
+    log error "   The agent lacks iam:GetRole or AWS credentials have expired"
+    log error ""
+    log error "🔧 How to fix:"
+    log error "   • Verify IAM permissions for the agent role"
+    log error ""
+    exit 1
+  fi
+  ROLE_EXISTS=false
+}
 
-if [[ -n "$BOUNDARY_ARN" && "$BOUNDARY_ARN" != "null" ]]; then
-  log debug "📋 Using permissions boundary: $BOUNDARY_ARN"
-  CREATE_ROLE_ARGS+=(--permissions-boundary "$BOUNDARY_ARN")
+if [[ "$ROLE_EXISTS" == "true" ]]; then
+  if [[ "$IAM_MODE" == "irsa" ]]; then
+    EXPECTED_TRUST=$(jq -c '.Statement[0] | {principal: .Principal.Federated, subject: (.Condition.StringEquals | to_entries[] | select(.key | endswith(":sub")) | .value)}' "$TRUST_POLICY_PATH")
+  else
+    EXPECTED_TRUST='{"principal":"pods.eks.amazonaws.com"}'
+  fi
+  rm -f "$TRUST_POLICY_PATH"
+
+  EXISTING_SCOPE_ID=$(echo "$EXISTING_ROLE" | jq -r '[.Role.Tags[]? | select(.Key == "scope_id") | .Value][0] // ""')
+  if [[ "$EXISTING_SCOPE_ID" != "$SCOPE_ID" ]]; then
+    existing_role_error "is not tagged with scope_id=$SCOPE_ID" \
+      "The role was created outside nullplatform or for another scope" \
+      "Delete it if it is not in use, or change IAM.PREFIX, then retry"
+  fi
+
+  if [[ -n "$BOUNDARY_ARN" && "$BOUNDARY_ARN" != "null" ]]; then
+    EXISTING_BOUNDARY=$(echo "$EXISTING_ROLE" | jq -r '.Role.PermissionsBoundary.PermissionsBoundaryArn // ""')
+    if [[ "$EXISTING_BOUNDARY" != "$BOUNDARY_ARN" ]]; then
+      existing_role_error "its permissions boundary is '${EXISTING_BOUNDARY:-none}', not '$BOUNDARY_ARN'" \
+        "The role was created before IAM.ROLE.BOUNDARY_ARN was set or changed" \
+        "Ask an administrator to set it: aws iam put-role-permissions-boundary --role-name $ROLE_NAME --permissions-boundary $BOUNDARY_ARN"
+    fi
+  fi
+
+  TRUST_MATCHES=$(echo "$EXISTING_ROLE" | jq -r --argjson expected "$EXPECTED_TRUST" '
+    [.Role.AssumeRolePolicyDocument.Statement] | flatten | any(
+      if $expected.subject then
+        .Principal.Federated == $expected.principal
+        and ((.Condition.StringEquals // {}) | to_entries | any((.key | endswith(":sub")) and .value == $expected.subject))
+      else
+        ([.Principal.Service] | flatten | index($expected.principal)) != null
+      end)')
+  if [[ "$TRUST_MATCHES" != "true" ]]; then
+    existing_role_error "does not trust service account '$NAMESPACE/$ROLE_NAME' of cluster '$CLUSTER_NAME' in IAM.MODE $IAM_MODE" \
+      "The role was created for another cluster, namespace or IAM.MODE" \
+      "Ask an administrator to update its trust policy, or delete the role if it is not in use, then retry"
+  fi
+
+  ROLE_ARN=$(echo "$EXISTING_ROLE" | jq -r '.Role.Arn')
+  log info "   ✅ IAM role '$ROLE_NAME' already exists for scope $SCOPE_ID, reusing it"
+else
+  log debug "📝 Creating IAM role: $ROLE_NAME"
+
+  CREATE_ROLE_ARGS=(
+    --role-name "$ROLE_NAME"
+    --path "$ROLE_PATH"
+    --assume-role-policy-document "file://$TRUST_POLICY_PATH"
+    --tags "${BASE_TAGS[@]}"
+    --no-paginate
+  )
+
+  if [[ -n "$BOUNDARY_ARN" && "$BOUNDARY_ARN" != "null" ]]; then
+    log debug "📋 Using permissions boundary: $BOUNDARY_ARN"
+    CREATE_ROLE_ARGS+=(--permissions-boundary "$BOUNDARY_ARN")
+  fi
+
+  CREATE_ROLE_OUT=$(aws iam create-role "${CREATE_ROLE_ARGS[@]}" 2>&1) || create_role_error
+  [[ -n "$CREATE_ROLE_OUT" ]] && echo "$CREATE_ROLE_OUT"
+  ROLE_ARN=$(echo "$CREATE_ROLE_OUT" | jq -r '.Role.Arn // empty' 2>/dev/null) || ROLE_ARN=""
+  log info "   ✅ IAM role created successfully"
+
+  rm "$TRUST_POLICY_PATH"
 fi
 
-CREATE_ROLE_OUT=$(aws iam create-role "${CREATE_ROLE_ARGS[@]}" 2>&1) || create_role_error
-[[ -n "$CREATE_ROLE_OUT" ]] && echo "$CREATE_ROLE_OUT"
-log info "   ✅ IAM role created successfully"
-
-rm "$TRUST_POLICY_PATH"
-
 POLICIES_COUNT=$(echo "$IAM" | jq '.ROLE.POLICIES | length // 0')
+if [[ "$ROLE_EXISTS" == "true" ]]; then
+  POLICIES_COUNT=0
+fi
 for ((i=0; i<$POLICIES_COUNT; i++)); do
   POLICY_TYPE=$(echo "$IAM" | jq -r ".ROLE.POLICIES[$i].TYPE")
   POLICY_VALUE=$(echo "$IAM" | jq -r ".ROLE.POLICIES[$i].VALUE")
@@ -291,7 +459,16 @@ for ((i=0; i<$POLICIES_COUNT; i++)); do
 done
 
 if [[ "$IAM_MODE" == "pod_identity" ]]; then
-  ROLE_ARN=$(echo "$CREATE_ROLE_OUT" | jq -r '.Role.Arn')
+  EXISTING_ASSOCIATIONS=$(aws eks list-pod-identity-associations \
+    --cluster-name "$CLUSTER_NAME" \
+    --namespace "$NAMESPACE" \
+    --service-account "$ROLE_NAME" \
+    --query 'associations[].associationId' --output text 2>/dev/null) || EXISTING_ASSOCIATIONS=""
+  if [[ -n "$EXISTING_ASSOCIATIONS" && "$EXISTING_ASSOCIATIONS" != "None" ]]; then
+    log info "   ✅ Pod identity association of '$NAMESPACE/$ROLE_NAME' already exists, reusing it"
+    return 0
+  fi
+
   ASSOCIATION_TAGS=$(printf '%s\n' "${BASE_TAGS[@]}" | jq -cRn '[inputs | capture("^Key=(?<key>[^,]*),Value=(?<value>.*)$")] | from_entries')
 
   log debug "📝 Creating pod identity association for service account: $NAMESPACE/$ROLE_NAME"

@@ -82,6 +82,13 @@ configuration:
 #    # environment). It must match the identity_dimension of the services that grant
 #    # access to it (e.g. services-gcp-cloud-storage).
 #    PATH: /nullplatform/custom-scopes/
+#    # STACK (irsa only): CloudFormation creates the role of each scope from a fixed
+#    # template, with no permissions; ROLE and TAGS are then not used. Both values are
+#    # outputs of specs/requirements/aws with scope_roles_enabled, and PREFIX must be
+#    # its scope_roles_name_prefix.
+#    STACK:
+#      TEMPLATE_URL: https://<bucket>.s3.<region>.amazonaws.com/nullplatform/scope-roles/<cluster>/scope-role.yaml
+#      ROLE_ARN: arn:aws:iam::<account>:role/<role>
 #    TAGS:
 #      team: "{.namespace.slug}"
 #      cost-center: "CC-1234"
