@@ -29,17 +29,21 @@ if [[ "$IAM_MODE" == "gke" ]]; then
   return
 fi
 
-# azure: the managed identity of the application in the environment, shared
-# like its service account, and this cluster's federated credential for it.
-# Services grant Azure roles to the managed identity.
+# azure: the managed identity behind the service account, and this cluster's
+# federated credential for it. It is shared like the service account by the
+# application's scopes in an environment or, with IAM.IDENTITY scope, the
+# scope's own (np-scope-<scope id>, tagged with its scope_id). Services grant
+# Azure roles to the managed identity.
 if [[ "$IAM_MODE" == "azure" ]]; then
   source "$IAM_SCRIPT_DIR/azure_managed_identity"
 
   NAMESPACE=$(echo "$CONTEXT" | jq -r .k8s_namespace)
-  resolve_iam_role_name "" "$SCOPE_ID" "$NAMESPACE" "$IAM_MODE" "$(echo "$IAM" | jq -r '.DIMENSION // "environment"')" || exit 1
+  IAM_IDENTITY=$(iam_identity "$IAM") || exit 1
+  resolve_iam_role_name "" "$SCOPE_ID" "$NAMESPACE" "$IAM_MODE" "$(echo "$IAM" | jq -r '.DIMENSION // "environment"')" "$IAM_IDENTITY" || exit 1
   azure_mi_settings || exit 1
 
-  AZURE_MI_TAGS=$(echo "$CONTEXT" | jq -c --arg environment "$IAM_GKE_ENVIRONMENT" --arg service_account "$IAM_ROLE_NAME" '{
+  AZURE_MI_TAGS=$(echo "$CONTEXT" | jq -c --arg environment "$IAM_GKE_ENVIRONMENT" --arg service_account "$IAM_ROLE_NAME" \
+    --arg identity "$IAM_IDENTITY" '{
     nullplatform: "true",
     application_id: (.application.id | tostring),
     application: (.application.slug // ""),
@@ -47,9 +51,17 @@ if [[ "$IAM_MODE" == "azure" ]]; then
     account_id: (.account.id | tostring),
     namespace_id: (.namespace.id | tostring),
     service_account: $service_account
-  }')
+  } + (if $identity == "scope" then {scope_id: (.scope.id | tostring), scope: (.scope.slug // "")} else {} end)
+    | with_entries(select(.value != ""))')
 
-  azure_mi_ensure "$IAM_ROLE_NAME" "$(echo "$CONTEXT" | jq -r .application.id)" "$IAM_GKE_ENVIRONMENT" "$AZURE_MI_TAGS" || exit 1
+  if [[ "$IAM_IDENTITY" == "scope" ]]; then
+    AZURE_MI_OWNER_KEY="scope_id"
+    AZURE_MI_OWNER="$SCOPE_ID"
+  else
+    AZURE_MI_OWNER_KEY="environment"
+    AZURE_MI_OWNER="$IAM_GKE_ENVIRONMENT"
+  fi
+  azure_mi_ensure "$IAM_ROLE_NAME" "$(echo "$CONTEXT" | jq -r .application.id)" "$AZURE_MI_OWNER_KEY" "$AZURE_MI_OWNER" "$AZURE_MI_TAGS" || exit 1
   azure_mi_ensure_credential "$IAM_ROLE_NAME" "$NAMESPACE" || exit 1
   return
 fi

@@ -244,3 +244,49 @@ teardown() {
   assert_contains "$output" "❌ Could not name the service account of scope 123456: IAM.MODE gke needs the scope's 'env' dimension"
   assert_contains "$output" "The scope has no 'env' dimension (IAM.DIMENSION)"
 }
+
+# =============================================================================
+# IAM.IDENTITY scope: a service account per scope
+# =============================================================================
+
+@test "resolve_iam_role_name: gke with identity scope names the service account after the scope id" {
+  resolve_iam_role_name "nullplatform-scopes" "123456" "payments" "gke" "environment" "scope"
+
+  assert_equal "$IAM_ROLE_NAME" "np-scope-123456"
+  assert_equal "$IAM_GKE_ENVIRONMENT" "production"
+  assert_empty "$(cat "$KUBECTL_LOG")"
+}
+
+@test "resolve_iam_role_name: gke with identity scope does not need the environment dimension" {
+  CONTEXT=$(echo "$CONTEXT" | jq '.scope.dimensions = {}')
+
+  resolve_iam_role_name "" "123456" "payments" "gke" "environment" "scope"
+
+  assert_equal "$IAM_ROLE_NAME" "np-scope-123456"
+  assert_empty "$IAM_GKE_ENVIRONMENT"
+}
+
+@test "resolve_iam_role_name: gke with identity scope needs a numeric scope id" {
+  run resolve_iam_role_name "" "abc" "payments" "gke" "environment" "scope"
+
+  assert_equal "$status" "1"
+  assert_contains "$output" "IAM.IDENTITY scope needs a numeric scope id"
+}
+
+@test "iam_identity: application by default, scope when set, anything else fails" {
+  assert_equal "$(iam_identity '{}')" "application"
+  assert_equal "$(iam_identity '{"IDENTITY":"scope"}')" "scope"
+
+  run iam_identity '{"IDENTITY":"pod"}'
+  assert_equal "$status" "1"
+  assert_contains "$output" "Invalid IAM.IDENTITY 'pod'"
+}
+
+@test "resolve_iam_role_name: gke with identity scope leaves out an environment that is not a label value" {
+  CONTEXT=$(echo "$CONTEXT" | jq '.scope.dimensions.environment = "pre prod: 2"')
+
+  resolve_iam_role_name "" "123456" "payments" "gke" "environment" "scope"
+
+  assert_equal "$IAM_ROLE_NAME" "np-scope-123456"
+  assert_empty "$IAM_GKE_ENVIRONMENT"
+}

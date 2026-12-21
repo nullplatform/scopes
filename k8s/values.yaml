@@ -93,6 +93,16 @@ configuration:
 #    # gke only: the scope dimension whose value names the service account (default
 #    # environment). It must match the identity_dimension of the services that grant
 #    # access to it (e.g. services-gcp-cloud-storage).
+#    IDENTITY: application
+#    # gke and azure: application (default) shares np-<application id>-<environment> among
+#    # the scopes of an application in an environment; scope gives each scope its own service
+#    # account, np-scope-<scope id>, deleted with the scope (in azure, with its own managed
+#    # identity of that name, tagged with its scope_id; scope_identity then also carries
+#    # its principal_id, client_id and resource_id). With either value the scope publishes
+#    # the identity it runs as in its service's scope_identity attribute, so the services
+#    # it links to (e.g.
+#    # services-gcp-pub-sub) can grant it access. Links are not touched: a link created
+#    # before a scope covers it once the link is updated.
 #    PATH: /nullplatform/custom-scopes/
 #    TAGS:
 #      team: "{.namespace.slug}"
