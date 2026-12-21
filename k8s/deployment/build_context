@@ -256,10 +256,12 @@ fi
 IAM_ENABLED=$(echo "$IAM" | jq -r '.ENABLED // false')
 
 SERVICE_ACCOUNT_NAME=""
+IAM_MODE=""
 
 if [[ "$IAM_ENABLED" == "true" ]]; then
+  IAM_MODE=$(echo "$IAM" | jq -r '.MODE // "irsa"')
   resolve_iam_role_name "$(echo "$IAM" | jq -r .PREFIX)" "$SCOPE_ID" "$K8S_NAMESPACE" \
-    "$(echo "$IAM" | jq -r '.MODE // "irsa"')" "$(echo "$IAM" | jq -r '.DIMENSION // "environment"')" || exit 1
+    "$IAM_MODE" "$(echo "$IAM" | jq -r '.DIMENSION // "environment"')" || exit 1
   SERVICE_ACCOUNT_NAME="$IAM_ROLE_NAME"
 fi
 
@@ -578,6 +580,7 @@ CONTEXT=$(echo "$CONTEXT" | jq \
           --arg pdb_enabled "$PDB_ENABLED" \
           --arg pdb_max_unavailable "$PDB_MAX_UNAVAILABLE" \
           --arg service_account_name "$SERVICE_ACCOUNT_NAME" \
+          --arg iam_mode "$IAM_MODE" \
           --arg traffic_manager_config_map "$TRAFFIC_MANAGER_CONFIG_MAP" \
           --arg container_memory_in_memory "$CONTAINER_MEMORY_IN_MEMORY" \
           --arg container_cpu_in_millicores "$CONTAINER_CPU_IN_MILLICORES" \
@@ -595,6 +598,7 @@ CONTEXT=$(echo "$CONTEXT" | jq \
                 pdb_enabled: $pdb_enabled,
                 pdb_max_unavailable: $pdb_max_unavailable,
                 service_account_name: $service_account_name,
+                iam_mode: $iam_mode,
                 traffic_manager_config_map: $traffic_manager_config_map,
                 container_memory_in_memory: $container_memory_in_memory,
                 container_cpu_in_millicores: $container_cpu_in_millicores,
