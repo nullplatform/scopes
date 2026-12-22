@@ -52,39 +52,81 @@ teardown() {
 }
 
 # =============================================================================
-# Test: IAM disabled (ENABLED=false) skips service account setup
+# Test: IAM disabled builds the scope's own service account, without a role
 # =============================================================================
-@test "build_service_account: IAM disabled (ENABLED=false) skips with message" {
+@test "build_service_account: IAM disabled (ENABLED=false) builds nullplatform-scope-<scope id> without a role" {
   export IAM='{"ENABLED":"false"}'
+  aws() { echo "aws must not be called" >&2; return 1; }
+  export -f aws
+  gomplate() {
+    local ctx out
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        -c) ctx="${2#.=}"; shift 2 ;;
+        --out) out="$2"; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    cp "$ctx" "$out"
+  }
+  export -f gomplate
 
   run bash -c 'source "$SCRIPT"'
 
   assert_equal "$status" "0"
-  assert_contains "$output" "📋 IAM is not enabled, skipping service account setup"
+  assert_contains "$output" "📋 IAM is not enabled, building service account 'nullplatform-scope-test-scope-123' without an IAM role"
+  assert_contains "$output" "✅ Service account template built successfully"
+  local file="$OUTPUT_DIR/service_account-test-scope-123.yaml"
+  assert_equal "$(jq -r .service_account_name "$file")" "nullplatform-scope-test-scope-123"
+  assert_equal "$(jq -r .iam_mode "$file")" "none"
+  assert_equal "$(jq -r .role_arn "$file")" ""
 }
 
-# =============================================================================
-# Test: IAM disabled (ENABLED=null) skips service account setup
-# =============================================================================
-@test "build_service_account: IAM disabled (ENABLED=null) skips with message" {
+@test "build_service_account: IAM disabled (ENABLED=null) builds the service account without a role" {
   export IAM='{"ENABLED":null}'
+  aws() { echo "aws must not be called" >&2; return 1; }
+  export -f aws
 
   run bash -c 'source "$SCRIPT"'
 
   assert_equal "$status" "0"
-  assert_contains "$output" "📋 IAM is not enabled, skipping service account setup"
+  assert_contains "$output" "📋 IAM is not enabled, building service account 'nullplatform-scope-test-scope-123' without an IAM role"
 }
 
-# =============================================================================
-# Test: IAM not set defaults to empty JSON and skips
-# =============================================================================
-@test "build_service_account: IAM not set defaults to empty JSON and skips" {
+@test "build_service_account: IAM not set builds the service account without a role" {
   unset IAM
+  aws() { echo "aws must not be called" >&2; return 1; }
+  export -f aws
 
   run bash -c 'source "$SCRIPT"'
 
   assert_equal "$status" "0"
-  assert_contains "$output" "📋 IAM is not enabled, skipping service account setup"
+  assert_contains "$output" "📋 IAM is not enabled, building service account 'nullplatform-scope-test-scope-123' without an IAM role"
+}
+
+@test "build_service_account: IAM disabled ignores IAM.PREFIX and IAM.MODE" {
+  export IAM='{"ENABLED":false,"PREFIX":"other","MODE":"gke"}'
+  aws() { echo "aws must not be called" >&2; return 1; }
+  kubectl() { echo "kubectl must not be called" >&2; return 1; }
+  export -f aws kubectl
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "building service account 'nullplatform-scope-test-scope-123' without an IAM role"
+}
+
+@test "build_service_account: IAM disabled on delete builds the manifest of the scope's service account" {
+  export IAM='{"ENABLED":false}'
+  export ACTION=delete
+  aws() { echo "aws must not be called" >&2; return 1; }
+  export -f aws
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "building service account 'nullplatform-scope-test-scope-123' without an IAM role"
+  assert_contains "$output" "✅ Service account template built successfully"
 }
 
 # =============================================================================

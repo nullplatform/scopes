@@ -77,6 +77,13 @@ resolve_iam_role_name() {
     return
   fi
 
+  # Without IAM a scope still runs as a service account of its own, with no
+  # cloud identity: nullplatform-scope-<scope id>. IAM.PREFIX is not used.
+  if [ "$mode" = "none" ]; then
+    IAM_ROLE_NAME="nullplatform-scope-$scope_id"
+    return 0
+  fi
+
   if [[ "$prefix" != *"{"* ]]; then
     IAM_ROLE_NAME="$prefix-$scope_id"
     return 0

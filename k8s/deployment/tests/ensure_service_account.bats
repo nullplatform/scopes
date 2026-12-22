@@ -1,7 +1,8 @@
 #!/usr/bin/env bats
 # =============================================================================
-# Unit tests for deployment/ensure_service_account - the gke service account of
-# a scope created before IAM.MODE gke was turned on is built on its deployment
+# Unit tests for deployment/ensure_service_account - the service account of a
+# scope created before it had one (IAM.MODE gke, or no IAM) is built on its
+# deployment
 # =============================================================================
 
 setup() {
@@ -43,10 +44,33 @@ teardown() {
   /bin/rm -rf "$OUTPUT_DIR" 2>/dev/null || true
 }
 
-@test "ensure_service_account: IAM disabled builds nothing" {
+@test "ensure_service_account: IAM disabled applies nullplatform-scope-<scope id> and leaves no manifest for the apply step" {
   export IAM='{"ENABLED":false}'
   run bash -c 'source "$SCRIPT"'
   assert_equal "$status" "0"
+  assert_contains "$output" "✅ Service account 'nullplatform/nullplatform-scope-555' applied"
+  assert_equal "$(jq -r .service_account_name "$APPLIED")" "nullplatform-scope-555"
+  assert_equal "$(jq -r .k8s_namespace "$APPLIED")" "nullplatform"
+  assert_equal "$(jq -r .iam_mode "$APPLIED")" "none"
+  assert_equal "$(jq -r .role_arn "$APPLIED")" ""
+  assert_equal "$(ls "$OUTPUT_DIR" | wc -l | tr -d ' ')" "0"
+}
+
+@test "ensure_service_account: IAM not set applies the scope's service account" {
+  unset IAM
+  run bash -c 'source "$SCRIPT"'
+  assert_equal "$status" "0"
+  assert_equal "$(jq -r .service_account_name "$APPLIED")" "nullplatform-scope-555"
+}
+
+@test "ensure_service_account: IAM disabled and a service account that cannot be applied fails the deployment" {
+  export IAM='{"ENABLED":false}'
+  kubectl() { echo "forbidden" >&2; return 1; }
+  export -f kubectl
+  run bash -c 'source "$SCRIPT"; echo "the next step ran"'
+  assert_equal "$status" "1"
+  assert_contains "$output" "❌ Failed to apply service account 'nullplatform/nullplatform-scope-555': forbidden"
+  [[ "$output" != *"the next step ran"* ]]
   assert_equal "$(ls "$OUTPUT_DIR" | wc -l | tr -d ' ')" "0"
 }
 

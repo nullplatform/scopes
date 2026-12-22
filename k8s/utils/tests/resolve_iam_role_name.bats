@@ -72,6 +72,16 @@ teardown() {
   assert_empty "$(cat "$KUBECTL_LOG")"
 }
 
+@test "resolve_iam_role_name: mode none names the scope's own service account and looks nothing up" {
+  aws() { echo "aws must not be called" >&2; return 1; }
+  export -f aws
+
+  resolve_iam_role_name "ignored-{.account.slug}" "42" "some-ns" "none"
+
+  assert_equal "$IAM_ROLE_NAME" "nullplatform-scope-42"
+  assert_empty "$(cat "$KUBECTL_LOG")"
+}
+
 @test "resolve_iam_role_name: a pattern prefix is rendered from the context" {
   resolve_iam_role_name "{.account.slug}-{.namespace.slug}" "123456" "payments"
 
