@@ -94,13 +94,14 @@ validate_service_to_service() {
 
   if [ "$gateway_status" -ne 0 ]; then
     if echo "$gateway_json" | grep -q "NotFound"; then
-      log error "❌ In-cluster gateway '$gateway_namespace/$gateway_name' not found"
+      log error "❌ Private gateway '$gateway_namespace/$gateway_name' not found"
       log error "💡 Possible causes:"
-      log error "   - The in-cluster gateway is not installed (gateway.inCluster in the base chart, gateway_in_cluster_enabled in the base tofu module)"
+      log error "   - The private gateway name or namespace is misspelled in the scope-configurations or container-orchestration provider"
+      log error "   - The private gateway is not installed (gateway.internal in the base chart)"
       log error "🔧 How to fix:"
       log error "   - List the gateways in the cluster: kubectl get gateways -n $gateway_namespace"
-      log error "   - Enable the in-cluster gateway, or disable gateway.service_to_service.enabled in the container-orchestration provider"
-      fail_gateway_validation GatewayNotFound "In-cluster gateway not found: $gateway_namespace/$gateway_name"
+      log error "   - Fix the private gateway name, or disable gateway.service_to_service.enabled in the container-orchestration provider"
+      fail_gateway_validation GatewayNotFound "Private gateway not found: $gateway_namespace/$gateway_name"
     fi
     log error "❌ Could not check gateway '$gateway_namespace/$gateway_name': $gateway_json"
     log error "💡 Possible causes:"

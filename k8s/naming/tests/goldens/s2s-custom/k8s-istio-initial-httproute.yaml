@@ -55,7 +55,7 @@ metadata:
   annotations:
 spec:
   type: ExternalName
-  externalName: gateway-in-cluster-istio.gateways.svc.cluster.local
+  externalName: gateway-internal-istio.gateways.svc.cluster.local
   ports:
     - name: http-8080
       protocol: TCP
@@ -91,11 +91,10 @@ metadata:
 spec:
   hostnames:
     - checkout.nullplatform.svc.cluster.local
-    - checkout.nullplatform
   parentRefs:
     - group: gateway.networking.k8s.io
       kind: Gateway
-      name: gateway-in-cluster
+      name: gateway-internal
       namespace: gateways
       sectionName: in-cluster-8080
   rules:
@@ -131,11 +130,10 @@ metadata:
 spec:
   hostnames:
     - checkout.nullplatform.svc.cluster.local
-    - checkout.nullplatform
   parentRefs:
     - group: gateway.networking.k8s.io
       kind: Gateway
-      name: gateway-in-cluster
+      name: gateway-internal
       namespace: gateways
       sectionName: in-cluster-9090
   rules:
@@ -171,11 +169,10 @@ metadata:
 spec:
   hostnames:
     - checkout.nullplatform.svc.cluster.local
-    - checkout.nullplatform
   parentRefs:
     - group: gateway.networking.k8s.io
       kind: Gateway
-      name: gateway-in-cluster
+      name: gateway-internal
       namespace: gateways
       sectionName: in-cluster-8083
   rules:
@@ -211,11 +208,10 @@ metadata:
 spec:
   hostnames:
     - checkout.nullplatform.svc.cluster.local
-    - checkout.nullplatform
   parentRefs:
     - group: gateway.networking.k8s.io
       kind: Gateway
-      name: gateway-in-cluster
+      name: gateway-internal
       namespace: gateways
       sectionName: in-cluster-8082
   rules:
