@@ -23,7 +23,7 @@ setup() {
     "scope": {"id": 123, "capabilities": {"additional_ports": [{"port": 8081, "type": "HTTP"}, {"port": 9000, "type": "TCP"}]}},
     "service_to_service": {
       "enabled": true,
-      "gateway_name": "gateway-in-cluster", "gateway_namespace": "gateways",
+      "gateway_name": "gateway-internal", "gateway_namespace": "gateways",
       "listener_prefix": "in-cluster-",
       "hostnames": ["checkout-api-production.apps.svc.cluster.local"]
     }
@@ -92,13 +92,13 @@ EOF
 ✅ Gateway 'gateways/gateway-internal' exists
 ✅ All gateways exist: gateways/gateway-internal
 🔍 Validating cluster-local URL routing for checkout-api-production.apps.svc.cluster.local...
-✅ Cluster-local URL ready: checkout-api-production.apps.svc.cluster.local through gateways/gateway-in-cluster
+✅ Cluster-local URL ready: checkout-api-production.apps.svc.cluster.local through gateways/gateway-internal
 EOF
 )
   assert_equal "$output" "$expected"
   expected=$(cat <<'EOF'
 get gateway gateway-internal -n gateways -o name
-get gateway gateway-in-cluster -n gateways -o json
+get gateway gateway-internal -n gateways -o json
 get service checkout-api-production -n apps -o json
 EOF
 )
@@ -117,7 +117,7 @@ EOF
 ✅ Gateway 'gateways/gateway-internal' exists
 ✅ All gateways exist: gateways/gateway-internal
 🔍 Validating cluster-local URL routing for checkout-api-production.apps.svc.cluster.local...
-✅ Cluster-local URL ready: checkout-api-production.apps.svc.cluster.local through gateways/gateway-in-cluster
+✅ Cluster-local URL ready: checkout-api-production.apps.svc.cluster.local through gateways/gateway-internal
 EOF
 )
   assert_equal "$output" "$expected"
@@ -135,24 +135,24 @@ EOF
 ✅ Gateway 'gateways/gateway-internal' exists
 ✅ All gateways exist: gateways/gateway-internal
 🔍 Validating cluster-local URL routing for checkout-api-production.apps.svc.cluster.local...
-❌ Gateway 'gateways/gateway-in-cluster' has no listener for the scope's HTTP/gRPC ports: in-cluster-8080 in-cluster-8081
+❌ Gateway 'gateways/gateway-internal' has no listener for the scope's HTTP/gRPC ports: in-cluster-8080 in-cluster-8081
 💡 Possible causes:
    - Clients call the cluster-local URL on the ports the application serves, and the gateway only listens on its configured in-cluster ports
 🔧 How to fix:
    - Add the ports to gateway.inCluster.ports (base chart) or gateway_in_cluster_ports (base tofu module)
-   - Or serve on a port the gateway already listens on: kubectl get gateway gateway-in-cluster -n gateways -o jsonpath='{.spec.listeners[*].name}'
+   - Or serve on a port the gateway already listens on: kubectl get gateway gateway-internal -n gateways -o jsonpath='{.spec.listeners[*].name}'
 EOF
 )
   assert_equal "$output" "$expected"
   expected=$(cat <<'EOF'
 get gateway gateway-internal -n gateways -o name
-get gateway gateway-in-cluster -n gateways -o json
+get gateway gateway-internal -n gateways -o json
 EOF
 )
   assert_equal "$(cat "$KUBECTL_LOG")" "$expected"
 }
 
-@test "service_to_service: fails when the in-cluster gateway does not exist" {
+@test "service_to_service: fails when the private gateway does not exist" {
   export IN_CLUSTER_GATEWAY_FIXTURE="missing"
 
   run bash -c 'source "$SCRIPT"'
@@ -164,12 +164,13 @@ EOF
 ✅ Gateway 'gateways/gateway-internal' exists
 ✅ All gateways exist: gateways/gateway-internal
 🔍 Validating cluster-local URL routing for checkout-api-production.apps.svc.cluster.local...
-❌ In-cluster gateway 'gateways/gateway-in-cluster' not found
+❌ Private gateway 'gateways/gateway-internal' not found
 💡 Possible causes:
-   - The in-cluster gateway is not installed (gateway.inCluster in the base chart, gateway_in_cluster_enabled in the base tofu module)
+   - The private gateway name or namespace is misspelled in the scope-configurations or container-orchestration provider
+   - The private gateway is not installed (gateway.internal in the base chart)
 🔧 How to fix:
    - List the gateways in the cluster: kubectl get gateways -n gateways
-   - Enable the in-cluster gateway, or disable gateway.service_to_service.enabled in the container-orchestration provider
+   - Fix the private gateway name, or disable gateway.service_to_service.enabled in the container-orchestration provider
 EOF
 )
   assert_equal "$output" "$expected"
@@ -187,7 +188,7 @@ EOF
 ✅ Gateway 'gateways/gateway-internal' exists
 ✅ All gateways exist: gateways/gateway-internal
 🔍 Validating cluster-local URL routing for checkout-api-production.apps.svc.cluster.local...
-❌ Could not check gateway 'gateways/gateway-in-cluster': Error from server (Forbidden): gateways.gateway.networking.k8s.io "gateway-in-cluster" is forbidden
+❌ Could not check gateway 'gateways/gateway-internal': Error from server (Forbidden): gateways.gateway.networking.k8s.io "gateway-internal" is forbidden
 💡 Possible causes:
    - The cluster API server is unreachable
    - RBAC denies reading gateways in namespace 'gateways'
@@ -281,7 +282,7 @@ EOF
 ✅ Gateway 'gateways/gateway-internal' exists
 ✅ All gateways exist: gateways/gateway-internal
 🔍 Validating cluster-local URL routing for checkout-api-production.apps.svc.cluster.local...
-✅ Cluster-local URL ready: checkout-api-production.apps.svc.cluster.local through gateways/gateway-in-cluster
+✅ Cluster-local URL ready: checkout-api-production.apps.svc.cluster.local through gateways/gateway-internal
 EOF
 )
   assert_equal "$output" "$expected"
@@ -292,9 +293,9 @@ np_scope_consumes k8s-gateway:gateways/gateway-internal
 np_scope_explain --title Validate gateways for private scope --what All gateways exist: gateways/gateway-internal
 np_scope_step_end 0
 np_scope_step_begin validate-service-to-service --title Validate cluster-local URL routing
-np_scope_input service_to_service {"gateway":"gateways/gateway-in-cluster","hostnames":["checkout-api-production.apps.svc.cluster.local"]}
-np_scope_consumes k8s-gateway:gateways/gateway-in-cluster
-np_scope_explain --title Validate cluster-local URL routing --what checkout-api-production.apps.svc.cluster.local routes through gateways/gateway-in-cluster
+np_scope_input service_to_service {"gateway":"gateways/gateway-internal","hostnames":["checkout-api-production.apps.svc.cluster.local"]}
+np_scope_consumes k8s-gateway:gateways/gateway-internal
+np_scope_explain --title Validate cluster-local URL routing --what checkout-api-production.apps.svc.cluster.local routes through gateways/gateway-internal
 np_scope_step_end 0
 EOF
 )
@@ -314,12 +315,12 @@ EOF
 ✅ Gateway 'gateways/gateway-internal' exists
 ✅ All gateways exist: gateways/gateway-internal
 🔍 Validating cluster-local URL routing for checkout-api-production.apps.svc.cluster.local...
-❌ Gateway 'gateways/gateway-in-cluster' has no listener for the scope's HTTP/gRPC ports: in-cluster-8080 in-cluster-8081
+❌ Gateway 'gateways/gateway-internal' has no listener for the scope's HTTP/gRPC ports: in-cluster-8080 in-cluster-8081
 💡 Possible causes:
    - Clients call the cluster-local URL on the ports the application serves, and the gateway only listens on its configured in-cluster ports
 🔧 How to fix:
    - Add the ports to gateway.inCluster.ports (base chart) or gateway_in_cluster_ports (base tofu module)
-   - Or serve on a port the gateway already listens on: kubectl get gateway gateway-in-cluster -n gateways -o jsonpath='{.spec.listeners[*].name}'
+   - Or serve on a port the gateway already listens on: kubectl get gateway gateway-internal -n gateways -o jsonpath='{.spec.listeners[*].name}'
 EOF
 )
   assert_equal "$output" "$expected"
@@ -330,11 +331,11 @@ np_scope_consumes k8s-gateway:gateways/gateway-internal
 np_scope_explain --title Validate gateways for private scope --what All gateways exist: gateways/gateway-internal
 np_scope_step_end 0
 np_scope_step_begin validate-service-to-service --title Validate cluster-local URL routing
-np_scope_input service_to_service {"gateway":"gateways/gateway-in-cluster","hostnames":["checkout-api-production.apps.svc.cluster.local"]}
-np_scope_consumes k8s-gateway:gateways/gateway-in-cluster
+np_scope_input service_to_service {"gateway":"gateways/gateway-internal","hostnames":["checkout-api-production.apps.svc.cluster.local"]}
+np_scope_consumes k8s-gateway:gateways/gateway-internal
 np_scope_output missing_listeners ["in-cluster-8080","in-cluster-8081"]
 np_scope_failure ListenerNotFound
-np_scope_step_end 1 Gateway gateways/gateway-in-cluster has no listener: in-cluster-8080 in-cluster-8081
+np_scope_step_end 1 Gateway gateways/gateway-internal has no listener: in-cluster-8080 in-cluster-8081
 EOF
 )
   assert_equal "$(cat "$TRACE_LOG")" "$expected"
@@ -370,8 +371,8 @@ np_scope_consumes k8s-gateway:gateways/gateway-internal
 np_scope_explain --title Validate gateways for private scope --what All gateways exist: gateways/gateway-internal
 np_scope_step_end 0
 np_scope_step_begin validate-service-to-service --title Validate cluster-local URL routing
-np_scope_input service_to_service {"gateway":"gateways/gateway-in-cluster","hostnames":["checkout-api-production.apps.svc.cluster.local"]}
-np_scope_consumes k8s-gateway:gateways/gateway-in-cluster
+np_scope_input service_to_service {"gateway":"gateways/gateway-internal","hostnames":["checkout-api-production.apps.svc.cluster.local"]}
+np_scope_consumes k8s-gateway:gateways/gateway-internal
 np_scope_failure StableServiceNameTaken
 np_scope_step_end 1 Service apps/checkout-api-production already exists
 EOF
