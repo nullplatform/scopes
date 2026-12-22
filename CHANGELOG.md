@@ -5,11 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.24.0] - 2026-12-22
 - k8s scopes also read `traffic_proxy` (`nginx` or `istio`) from `traffic_manager.traffic_proxy` in the container-orchestration provider. `scope-configurations` takes precedence over it, and it takes precedence over the `TRAFFIC_PROXY` environment variable. Nothing changes while it is not set
 - Fix: a k8s deployment fails at once and names the cause when an ALB subnet runs out of IP addresses or an invalid ingress blocks its ALB group
-- The scope images run on worker-bridge 2.0.10
 - k8s scope metrics pick their source from the organization's metrics provider: a Datadog provider (`credentials.api_key`) queries Datadog, a Prometheus one (`server.url`) queries Prometheus, from the same `scopes/containers` image. The `containers-datadog` image is no longer published: an agent that ran it pins `scopes/containers` with no `NP_OVERRIDES_PATH`. `datadog/` stays as a deprecated compatibility overlay that forces the Datadog source, so legacy channels passing `--overrides-path=.../datadog` keep working unchanged
+
+## [1.23.1] - 2026-12-21
+- The containers and scheduled-task images run on worker-bridge 2.0.10 with sqlite-libs 3.54.1-r1, and kube-logger and kubectl 1.37.4 built with Go 1.26.12 and golang.org/x/net 0.64.0
 
 ## [1.23.0] - 2026-12-15
 - Fix: deleting a k8s scope removes its Route53 record when it points to another load balancer, such as one replaced when the cluster was recreated. The delete used to fail reporting missing Route53 permissions. Route53 errors now show the AWS message
