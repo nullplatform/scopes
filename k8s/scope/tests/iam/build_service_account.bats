@@ -174,7 +174,7 @@ teardown() {
 # =============================================================================
 # Test: Delete action with NoSuchEntity skips service account deletion
 # =============================================================================
-@test "build_service_account: delete action with NoSuchEntity skips deletion" {
+@test "build_service_account: delete action with NoSuchEntity still builds the manifest to delete the service account" {
   export IAM='{"ENABLED":"true","PREFIX":"test-prefix"}'
   export ACTION="delete"
 
@@ -191,7 +191,8 @@ teardown() {
   run bash -c 'source "$SCRIPT"'
 
   assert_equal "$status" "0"
-  assert_contains "$output" "📋 IAM role 'test-prefix-test-scope-123' does not exist, skipping service account deletion"
+  assert_contains "$output" "📋 IAM role 'test-prefix-test-scope-123' does not exist, deleting only the service account"
+  assert_contains "$output" "✅ Service account template built successfully"
 }
 
 # =============================================================================
