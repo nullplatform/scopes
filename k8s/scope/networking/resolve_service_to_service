@@ -15,18 +15,26 @@ resolve_service_to_service() {
     return 0
   fi
 
+  local gateway_name="$GATEWAY_NAME"
+  if [ "$SCOPE_VISIBILITY" = "public" ]; then
+    gateway_name=$(get_config_value \
+      --provider '.providers["scope-configurations"].networking.gateway_private_name' \
+      --provider '.providers["container-orchestration"].gateway.private_name' \
+      --default "${PRIVATE_GATEWAY_NAME:-gateway-internal}"
+    )
+  fi
+
   name=$(service_to_service_name) || return 1
 
-  # No bare <svc>: two namespaces would share one Host.
-  echo "$CONTEXT" | jq --arg svc "$name" '
+  echo "$CONTEXT" | jq --arg svc "$name" --arg gw "$gateway_name" '
     .names.stable_service = $svc
     | .service_to_service = {
         enabled: true,
-        gateway_name: "gateway-in-cluster",
+        gateway_name: $gw,
         gateway_namespace: .gateway_namespace,
-        gateway_host: "gateway-in-cluster-istio.\(.gateway_namespace).svc.cluster.local",
+        gateway_host: "\($gw)-istio.\(.gateway_namespace).svc.cluster.local",
         listener_prefix: "in-cluster-",
-        hostnames: ["\($svc).\(.k8s_namespace).svc.cluster.local", "\($svc).\(.k8s_namespace)"]
+        hostnames: ["\($svc).\(.k8s_namespace).svc.cluster.local"]
       }'
 }
 
