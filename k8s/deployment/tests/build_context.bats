@@ -1601,6 +1601,48 @@ EOF
   [ "$output" = "istio" ]
 }
 
+@test "traffic_proxy: lee istio del provider container-orchestration" {
+  eval "$(sed -n '/^resolve_traffic_proxy()/,/^}/p' "$PROJECT_ROOT/k8s/deployment/build_context")"
+  unset TRAFFIC_PROXY
+  export CONTEXT='{"providers":{"container-orchestration":{"traffic_manager":{"traffic_proxy":"istio"}}}}'
+
+  run resolve_traffic_proxy
+  [ "$status" -eq 0 ]
+  [ "$output" = "istio" ]
+}
+
+@test "traffic_proxy: container-orchestration le gana a la variable de entorno" {
+  eval "$(sed -n '/^resolve_traffic_proxy()/,/^}/p' "$PROJECT_ROOT/k8s/deployment/build_context")"
+  export TRAFFIC_PROXY=istio
+  export CONTEXT='{"providers":{"container-orchestration":{"traffic_manager":{"traffic_proxy":"nginx"}}}}'
+
+  run resolve_traffic_proxy
+  [ "$status" -eq 0 ]
+  [ "$output" = "nginx" ]
+}
+
+@test "traffic_proxy: scope-configurations le gana a container-orchestration" {
+  eval "$(sed -n '/^resolve_traffic_proxy()/,/^}/p' "$PROJECT_ROOT/k8s/deployment/build_context")"
+  unset TRAFFIC_PROXY
+  export CONTEXT='{"providers":{
+    "scope-configurations":{"deployment":{"traffic_proxy":"nginx"}},
+    "container-orchestration":{"traffic_manager":{"traffic_proxy":"istio"}}}}'
+
+  run resolve_traffic_proxy
+  [ "$status" -eq 0 ]
+  [ "$output" = "nginx" ]
+}
+
+@test "traffic_proxy: la variable de entorno se mantiene si container-orchestration no trae el campo" {
+  eval "$(sed -n '/^resolve_traffic_proxy()/,/^}/p' "$PROJECT_ROOT/k8s/deployment/build_context")"
+  export TRAFFIC_PROXY=istio
+  export CONTEXT='{"providers":{"container-orchestration":{"traffic_manager":{"version":"1.9.2","port":80}}}}'
+
+  run resolve_traffic_proxy
+  [ "$status" -eq 0 ]
+  [ "$output" = "istio" ]
+}
+
 @test "traffic_proxy: rechaza un valor desconocido" {
   eval "$(sed -n '/^resolve_traffic_proxy()/,/^}/p' "$PROJECT_ROOT/k8s/deployment/build_context")"
   export TRAFFIC_PROXY=envoy
@@ -1647,7 +1689,7 @@ EOF
 💡 Possible causes:
    - Typo in the configured value (e.g. 'Istio' or 'envoy')
 🔧 How to fix:
-   • Set TRAFFIC_PROXY to one of: nginx, istio
+   • Use nginx or istio in the scope-configurations provider (deployment.traffic_proxy), the container-orchestration provider (traffic_manager.traffic_proxy) or the TRAFFIC_PROXY variable
 EOF
 )
   assert_contains "$output" "$expected"
