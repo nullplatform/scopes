@@ -268,6 +268,7 @@ resolve_traffic_proxy() {
   value=$(get_config_value \
     --env TRAFFIC_PROXY \
     --provider '.providers["scope-configurations"].deployment.traffic_proxy' \
+    --provider '.providers["container-orchestration"].traffic_manager.traffic_proxy' \
     --default "nginx"
   )
 
@@ -277,7 +278,7 @@ resolve_traffic_proxy() {
     log error "💡 Possible causes:"
     log error "   - Typo in the configured value (e.g. 'Istio' or 'envoy')"
     log error "🔧 How to fix:"
-    log error "   • Set TRAFFIC_PROXY to one of: nginx, istio"
+    log error "   • Use nginx or istio in the scope-configurations provider (deployment.traffic_proxy), the container-orchestration provider (traffic_manager.traffic_proxy) or the TRAFFIC_PROXY variable"
     log error ""
     return 1
   fi
@@ -288,7 +289,7 @@ resolve_traffic_proxy() {
     log error "💡 Possible causes:"
     log error "   - ARO scopes receive traffic through OpenShift Routes, not the Istio gateway, so there are no gateway access logs to build HTTP metrics from"
     log error "🔧 How to fix:"
-    log error "   • Set TRAFFIC_PROXY to nginx for this scope"
+    log error "   • Set deployment.traffic_proxy to nginx in the scope-configurations provider of this scope"
     log error ""
     return 1
   fi
@@ -299,7 +300,7 @@ resolve_traffic_proxy() {
     log error "💡 Possible causes:"
     log error "   - The scope is exposed through a load balancer Ingress (e.g. ALB) that sends traffic straight to the pods, so there are no gateway access logs to build HTTP metrics from"
     log error "🔧 How to fix:"
-    log error "   • Set TRAFFIC_PROXY to nginx for this scope, or use the istio HTTPRoute ingress templates"
+    log error "   • Set deployment.traffic_proxy to nginx in the scope-configurations provider of this scope, or use the istio HTTPRoute ingress templates"
     log error ""
     return 1
   fi
@@ -329,7 +330,7 @@ if [[ -n "$TRAFFIC_MANAGER_CONFIG_MAP" && "$TRAFFIC_PROXY" == "istio" ]]; then
     log error "💡 Possible causes:"
     log error "   - The ConfigMap customizes the nginx sidecar, which istio mode removes, so its settings would be silently ignored"
     log error "🔧 How to fix:"
-    log error "   • Remove TRAFFIC_MANAGER_CONFIG_MAP, or set TRAFFIC_PROXY to nginx for this scope"
+    log error "   • Remove TRAFFIC_MANAGER_CONFIG_MAP, or set deployment.traffic_proxy to nginx in the scope-configurations provider of this scope"
     log error ""
     exit 1
 fi
