@@ -808,13 +808,22 @@ scope_runs_in() {
   assert_equal "$(echo "$CONTEXT" | jq -r '.names | has("stable_service")')" "false"
 }
 
-@test "build_context: service-to-service uses gateway-in-cluster and adds <svc>.<ns>, never the bare <svc>" {
+@test "build_context: service-to-service uses the private gateway, even for a public scope, and only <svc>.<ns>.svc.cluster.local" {
   export CONTEXT=$(echo "$CONTEXT" | jq '.providers["container-orchestration"].gateway.service_to_service = {"enabled": true}')
 
   source "$SCRIPT"
 
-  assert_equal "$(echo "$CONTEXT" | jq -c .service_to_service)" '{"enabled":true,"gateway_name":"gateway-in-cluster","gateway_namespace":"gateways","gateway_host":"gateway-in-cluster-istio.gateways.svc.cluster.local","listener_prefix":"in-cluster-","hostnames":["test-app-test-scope.default-namespace.svc.cluster.local","test-app-test-scope.default-namespace"]}'
+  assert_equal "$(echo "$CONTEXT" | jq -c .service_to_service)" '{"enabled":true,"gateway_name":"co-gateway-private","gateway_namespace":"gateways","gateway_host":"co-gateway-private-istio.gateways.svc.cluster.local","listener_prefix":"in-cluster-","hostnames":["test-app-test-scope.default-namespace.svc.cluster.local"]}'
   assert_equal "$(echo "$CONTEXT" | jq -r .names.stable_service)" "test-app-test-scope"
+}
+
+@test "build_context: service-to-service on a public scope uses the private gateway the private ingress uses" {
+  export CONTEXT=$(echo "$CONTEXT" | jq '.providers["container-orchestration"].gateway.service_to_service = {"enabled": true}
+    | .providers["scope-configurations"].networking.gateway_private_name = "sc-gateway-private"')
+
+  source "$SCRIPT"
+
+  assert_equal "$(echo "$CONTEXT" | jq -r .service_to_service.gateway_name)" "sc-gateway-private"
 }
 
 @test "build_context: service-to-service ignores the env vars and scope-configurations" {

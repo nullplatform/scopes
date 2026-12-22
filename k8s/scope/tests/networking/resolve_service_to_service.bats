@@ -13,6 +13,7 @@ setup() {
     | .providers["container-orchestration"].gateway.service_to_service = {enabled: true}' \
     "$PROJECT_ROOT/k8s/naming/tests/fixtures/context-normal.json")"
   unset K8S_NAMESPACE
+  export GATEWAY_NAME=gateway-private SCOPE_VISIBILITY=private
   export KUBECTL_LOG="$BATS_TEST_TMPDIR/kubectl.log"
 }
 
@@ -31,7 +32,13 @@ setup() {
 @test "service_to_service: names the URL {app}-{scope}" {
   kubectl() { echo ""; }
   assert_equal "$(resolve_service_to_service | jq -c '[.names.stable_service, .service_to_service.hostnames]')" \
-    '["checkout-api-production",["checkout-api-production.nullplatform.svc.cluster.local","checkout-api-production.nullplatform"]]'
+    '["checkout-api-production",["checkout-api-production.nullplatform.svc.cluster.local"]]'
+}
+
+@test "service_to_service: uses the scope's private gateway" {
+  kubectl() { echo ""; }
+  assert_equal "$(resolve_service_to_service | jq -c '.service_to_service | [.gateway_name, .gateway_host, .listener_prefix]')" \
+    '["gateway-private","gateway-private-istio.gateways.svc.cluster.local","in-cluster-"]'
 }
 
 @test "service_to_service: trims long slugs to the 63-character Service name limit" {
