@@ -6,13 +6,13 @@ A k8s scope on the Istio HTTPRoute templates can get a cluster-local URL that ot
 http://{app}-{scope}.{k8s namespace}.svc.cluster.local:{main_http_port}
 ```
 
-Calls go through the `gateway-in-cluster` Istio gateway and follow the same blue-green weights as the scope's public or private route. No sidecars, VirtualServices or DestinationRules. Off by default; with it off the scope renders exactly what it did before.
+Calls go through the scope's private Istio gateway and follow the same blue-green weights as the scope's public or private route. No sidecars, VirtualServices or DestinationRules. Off by default; with it off the scope renders exactly what it did before.
 
 ## How it works
 
 | Object | Name | What it does |
 |---|---|---|
-| `Service` (`type: ExternalName`) | `names.stable_service` | Resolves to the gateway's Service, `gateway-in-cluster-istio.<gateway namespace>.svc.cluster.local` |
+| `Service` (`type: ExternalName`) | `names.stable_service` | Resolves to the private gateway's Service, `<private gateway>-istio.<gateway namespace>.svc.cluster.local` |
 | `HTTPRoute`, one per HTTP or GRPC port | `<stable service>-http-<port>`, `<stable service>-grpc-<port>` | Attached to listener `in-cluster-<port>` of the gateway; same backends and weights as the scope's route |
 
 - Ports: `main_http_port` plus every `additional_ports` entry of type `HTTP` or `GRPC`. WebSocket (`protocol: web_sockets`) upgrades on the main port pass through the HTTP route.
@@ -23,9 +23,11 @@ Calls go through the `gateway-in-cluster` Istio gateway and follow the same blue
 
 ## Gateway
 
-Always `gateway-in-cluster`, in the scope's `gateway_namespace`, installed per cluster with `gateway.inCluster` in the base chart or `gateway_in_cluster_*` in the base tofu module. Hostnames: `<svc>.<ns>.svc.cluster.local` and `<svc>.<ns>`.
+The scope's private gateway, the one its private ingress uses, also for public scopes. The base chart always adds HTTP listeners `in-cluster-<port>` with hostname `*.svc.cluster.local` to it, one per port in `gateway.inCluster.ports` (tofu `gateway_in_cluster_ports`, default `[8080]`).
 
-The bare `<svc>` is not a hostname, so clients in the same namespace must call `<svc>.<ns>` or the FQDN. All namespaces share the gateway's listeners and the HTTP `Host` carries no namespace: two namespaces with the same `<svc>` would both claim Host `<svc>`, and the oldest route would silently get the other's traffic.
+- Hostname: only `<svc>.<ns>.svc.cluster.local`; clients must call the FQDN. `<svc>.<ns>` and the bare `<svc>` do not match the listener.
+- In-cluster calls share the Envoy pods of the private ingress.
+- With `gateway.useClusterIP: false` the gateway's Service is a LoadBalancer, so the `in-cluster-<port>` ports are also open on the internal load balancer.
 
 ## Configuration
 
@@ -37,7 +39,7 @@ The name is `{app}-{scope}`, trimmed to 63 characters with no id appended; once 
 
 | Condition | Result |
 |---|---|
-| Gateway missing, or no listener for a port | Deployment fails before applying, listing what is missing |
+| Private gateway missing, or no `in-cluster-<port>` listener for a port | Deployment fails before applying, listing what is missing |
 | A Service with the URL's name exists and is not this scope's | Deployment fails; nothing is overwritten |
 | Disabled after being enabled, or a port removed | The objects no longer rendered keep serving the blue deployment during a blue-green and are deleted at finalize or rollback (at once on an initial deployment) |
 | Deployment deleted | Its objects are deleted, whether the feature is on or off |
@@ -57,5 +59,5 @@ kubectl delete svc,httproute -n <namespace> -l nullplatform.io/stable-service=tr
 
 ## Limits
 
-- Route ownership: the `base` chart (`gateway.inCluster.routeOwnership`, on by default, Kubernetes >= 1.30) rejects HTTPRoutes/GRPCRoutes that claim a `.svc` name of another namespace. With it off, any namespace allowed to create routes can take a scope's traffic.
+- Route ownership: the `base` chart (`gateway.inCluster.routeOwnership`, on by default when the cluster supports it, Kubernetes >= 1.30) rejects HTTPRoutes/GRPCRoutes that claim a `.svc` name of another namespace. With it off, any namespace allowed to create routes can take a scope's traffic.
 - No access control between apps: any pod in the cluster can call any scope's cluster-local URL, as with a plain k8s Service. Restricting callers (e.g. an Istio `AuthorizationPolicy` on the gateway) is out of scope for this version.
