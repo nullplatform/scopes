@@ -411,9 +411,131 @@ render_real_template() {
   assert_equal "$(yq -r '.metadata.name' "$rendered")" "test-prefix-test-scope-123"
 }
 
+_mock_aws_pod_identity() {
+  export CLUSTER_NAME="test-cluster"
+  export AWS_LOG="$OUTPUT_DIR/aws.log"
+  export ASSOCIATION_ID="${1-}"
+  if [ "$(echo "$CONTEXT" | jq -r '.k8s_namespace // ""')" = "" ]; then
+    export CONTEXT='{"k8s_namespace":"test-ns","scope":{"id":"123"}}'
+  fi
+  aws() {
+    echo "$*" >> "$AWS_LOG"
+    case "$*" in
+      *"iam get-role"*"Role.Tags"*)
+        echo '[{"Key":"scope_id","Value":"123"},{"Key":"nullplatform","Value":"true"}]'
+        ;;
+      *"iam get-role"*)
+        echo "arn:aws:iam::000000000000:role/nullplatform/custom-scopes/test-prefix-test-scope-123"
+        ;;
+      *"eks list-pod-identity-associations"*)
+        if [ -n "$ASSOCIATION_ID" ]; then echo "$ASSOCIATION_ID"; else echo "None"; fi
+        ;;
+      *"eks create-pod-identity-association"*)
+        echo '{"association":{"associationId":"a-new"}}'
+        ;;
+    esac
+  }
+  export -f aws
+}
+
+@test "build_service_account: pod_identity keeps an existing pod identity association" {
+  export IAM='{"ENABLED":"true","PREFIX":"test-prefix","MODE":"pod_identity"}'
+  _mock_aws_pod_identity "a-123"
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "🔍 Looking for the pod identity association of service account: test-ns/test-prefix-test-scope-123"
+  assert_contains "$output" "📋 Pod identity association a-123 exists for service account 'test-ns/test-prefix-test-scope-123'"
+  assert_contains "$(cat "$AWS_LOG")" "eks list-pod-identity-associations --cluster-name test-cluster --namespace test-ns --service-account test-prefix-test-scope-123"
+  [[ "$(cat "$AWS_LOG")" != *"create-pod-identity-association"* ]] || false
+  [ ! -f "$TRACE_LOG" ]
+}
+
+@test "build_service_account: pod_identity creates the missing association of an existing role with the role's tags" {
+  export IAM='{"ENABLED":"true","PREFIX":"test-prefix","MODE":"pod_identity"}'
+  _mock_aws_pod_identity ""
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "📝 Pod identity association for 'test-ns/test-prefix-test-scope-123' does not exist, creating it"
+  assert_contains "$output" "📝 Creating pod identity association for service account: test-ns/test-prefix-test-scope-123"
+  assert_contains "$output" "✅ Pod identity association created successfully"
+  assert_contains "$output" "✅ Service account template built successfully"
+  association_call="$(grep "eks create-pod-identity-association" "$AWS_LOG")"
+  assert_contains "$association_call" "--cluster-name test-cluster --namespace test-ns --service-account test-prefix-test-scope-123"
+  assert_contains "$association_call" "--role-arn arn:aws:iam::000000000000:role/nullplatform/custom-scopes/test-prefix-test-scope-123"
+  assert_contains "$association_call" '--tags {"scope_id":"123","nullplatform":"true"}'
+  assert_equal "$(cat "$TRACE_LOG")" "begin create-pod-identity-association --title Create pod identity association for 'test-prefix-test-scope-123'
+end 0"
+}
+
+@test "build_service_account: pod_identity fails when the missing association cannot be created" {
+  export IAM='{"ENABLED":"true","PREFIX":"test-prefix","MODE":"pod_identity"}'
+  _mock_aws_pod_identity ""
+  aws() {
+    echo "$*" >> "$AWS_LOG"
+    case "$*" in
+      *"iam get-role"*"Role.Tags"*) echo '[]' ;;
+      *"iam get-role"*) echo "arn:aws:iam::000000000000:role/nullplatform/custom-scopes/test-prefix-test-scope-123" ;;
+      *"eks list-pod-identity-associations"*) echo "None" ;;
+      *"eks create-pod-identity-association"*)
+        echo "An error occurred (AccessDeniedException) when calling the CreatePodIdentityAssociation operation" >&2
+        return 254
+        ;;
+    esac
+  }
+  export -f aws
+
+  run bash -c 'source "$SCRIPT"; echo NEXT_STEP_RAN'
+
+  assert_equal "$status" "1"
+  assert_contains "$output" "❌ Failed to create pod identity association for 'test-ns/test-prefix-test-scope-123': An error occurred (AccessDeniedException) when calling the CreatePodIdentityAssociation operation"
+  assert_contains "$output" "The association may already exist or the agent lacks eks:CreatePodIdentityAssociation or iam:PassRole"
+  assert_contains "$output" "• Check existing associations: aws eks list-pod-identity-associations --cluster-name test-cluster --namespace test-ns"
+  assert_contains "$output" "• Verify the agent role can pass roles under /nullplatform/custom-scopes/"
+  [[ "$output" != *NEXT_STEP_RAN* ]] || false
+  assert_equal "$(tail -n 1 "$TRACE_LOG")" "end 1"
+}
+
+@test "build_service_account: pod_identity fails when the association cannot be looked up" {
+  export IAM='{"ENABLED":"true","PREFIX":"test-prefix","MODE":"pod_identity"}'
+  _mock_aws_pod_identity ""
+  aws() {
+    case "$*" in
+      *"iam get-role"*) echo "arn:aws:iam::000000000000:role/nullplatform/custom-scopes/test-prefix-test-scope-123" ;;
+      *"eks list-pod-identity-associations"*)
+        echo "An error occurred (AccessDeniedException) when calling the ListPodIdentityAssociations operation" >&2
+        return 254
+        ;;
+    esac
+  }
+  export -f aws
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "1"
+  assert_contains "$output" "❌ Failed to look up the pod identity association of 'test-ns/test-prefix-test-scope-123': An error occurred (AccessDeniedException) when calling the ListPodIdentityAssociations operation"
+  assert_contains "$output" "🔧 How to fix:"
+  assert_contains "$output" "• Grant the agent role eks:ListPodIdentityAssociations on cluster test-cluster"
+}
+
+@test "build_service_account: pod_identity on delete does not look up the association" {
+  export IAM='{"ENABLED":"true","PREFIX":"test-prefix","MODE":"pod_identity"}'
+  export ACTION="delete"
+  _mock_aws_pod_identity ""
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "0"
+  [[ "$(cat "$AWS_LOG")" != *"pod-identity-association"* ]] || false
+}
+
 @test "build_service_account: pod_identity leaves the service account without the IRSA annotation" {
   export IAM='{"ENABLED":"true","PREFIX":"test-prefix","MODE":"pod_identity"}'
   render_real_template
+  _mock_aws_pod_identity "a-123"
 
   run bash -c 'source "$SCRIPT"'
 
