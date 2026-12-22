@@ -143,16 +143,15 @@ teardown() {
   assert_contains "$output" "✅ Service account template built successfully"
 }
 
-# =============================================================================
-# Test: Error - aws iam get-role fails (non-delete action)
-# =============================================================================
-@test "build_service_account: aws iam get-role failure shows error with hints" {
+@test "build_service_account: get-role AccessDenied reports missing permissions and creates nothing" {
   export IAM='{"ENABLED":"true","PREFIX":"test-prefix"}'
+  export AWS_LOG="$OUTPUT_DIR/aws.log"
 
   aws() {
+    echo "$*" >> "$AWS_LOG"
     case "$*" in
       *"iam get-role"*)
-        echo "An error occurred (AccessDenied) when calling the GetRole operation" >&2
+        echo "An error occurred (AccessDenied) when calling the GetRole operation: User is not authorized to perform: iam:GetRole" >&2
         return 1
         ;;
     esac
@@ -163,12 +162,37 @@ teardown() {
 
   assert_equal "$status" "1"
   assert_contains "$output" "🔍 Looking for IAM role: test-prefix-test-scope-123"
-  assert_contains "$output" "❌ Failed to find IAM role 'test-prefix-test-scope-123'"
+  assert_contains "$output" "❌ Failed to find IAM role 'test-prefix-test-scope-123': An error occurred (AccessDenied) when calling the GetRole operation: User is not authorized to perform: iam:GetRole"
   assert_contains "$output" "💡 Possible causes:"
-  assert_contains "$output" "The IAM role may not exist or the agent lacks IAM permissions"
+  assert_contains "$output" "The agent is not allowed to read the IAM role"
   assert_contains "$output" "🔧 How to fix:"
-  assert_contains "$output" "• Verify the role exists: aws iam get-role --role-name test-prefix-test-scope-123"
-  assert_contains "$output" "• Check IAM permissions for the agent role"
+  assert_contains "$output" "• Grant the agent role iam:GetRole on test-prefix-test-scope-123"
+  [[ "$output" != *"does not exist, creating it"* ]] || false
+  [[ "$(cat "$AWS_LOG")" != *"create-role"* ]] || false
+}
+
+@test "build_service_account: get-role failure other than missing role or permissions points to credentials" {
+  export IAM='{"ENABLED":"true","PREFIX":"test-prefix"}'
+
+  aws() {
+    case "$*" in
+      *"iam get-role"*)
+        echo "An error occurred (ExpiredToken) when calling the GetRole operation: The security token included in the request is expired" >&2
+        return 254
+        ;;
+    esac
+  }
+  export -f aws
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "1"
+  assert_contains "$output" "❌ Failed to find IAM role 'test-prefix-test-scope-123': An error occurred (ExpiredToken) when calling the GetRole operation: The security token included in the request is expired"
+  assert_contains "$output" "💡 Possible causes:"
+  assert_contains "$output" "AWS credentials may not be configured or have expired, or IAM could not be reached"
+  assert_contains "$output" "🔧 How to fix:"
+  assert_contains "$output" "• Check AWS credentials: aws sts get-caller-identity"
+  assert_contains "$output" "• Verify the role can be read: aws iam get-role --role-name test-prefix-test-scope-123"
 }
 
 # =============================================================================
@@ -195,30 +219,103 @@ teardown() {
   assert_contains "$output" "✅ Service account template built successfully"
 }
 
-# =============================================================================
-# Test: Non-delete action with NoSuchEntity fails
-# =============================================================================
-@test "build_service_account: non-delete action with NoSuchEntity fails with error" {
-  export IAM='{"ENABLED":"true","PREFIX":"test-prefix"}'
-  unset ACTION
+_mock_aws_role_created_on_demand() {
+  export CLUSTER_NAME="test-cluster"
+  export AWS_LOG="$OUTPUT_DIR/aws.log"
+  export ROLE_CREATED="$OUTPUT_DIR/role-created"
+  export CONTEXT='{
+    "k8s_namespace": "test-ns",
+    "application": {"id": "app-1", "slug": "test-app"},
+    "scope": {"id": "test-scope-123", "slug": "test-scope", "dimensions": null},
+    "account": {"id": "acc-1", "slug": "test-account", "organization_id": "org-1"},
+    "namespace": {"id": "ns-1", "slug": "test-namespace"}
+  }'
 
   aws() {
+    echo "$*" >> "$AWS_LOG"
     case "$*" in
       *"iam get-role"*)
-        echo "An error occurred (NoSuchEntity) when calling the GetRole operation: Role with name test-prefix-test-scope-123 cannot be found." >&2
-        return 1
+        if [ -f "$ROLE_CREATED" ]; then
+          echo "arn:aws:iam::123456789012:role/nullplatform/custom-scopes/test-prefix-test-scope-123"
+          return 0
+        fi
+        echo "An error occurred (NoSuchEntity) when calling the GetRole operation: The role with name test-prefix-test-scope-123 cannot be found." >&2
+        return 254
+        ;;
+      *"eks describe-cluster"*) echo "https://oidc.eks.us-east-1.amazonaws.com/id/ABCDEF1234567890" ;;
+      *"sts get-caller-identity"*) echo "123456789012" ;;
+      *"iam create-role"*)
+        : > "$ROLE_CREATED"
+        echo '{"Role": {"Arn": "arn:aws:iam::123456789012:role/nullplatform/custom-scopes/test-prefix-test-scope-123"}}'
         ;;
     esac
   }
   export -f aws
 
+  gomplate() {
+    local ctx out
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        -c) ctx="${2#.=}"; shift 2 ;;
+        --out) out="$2"; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    cp "$ctx" "$out"
+  }
+  export -f gomplate
+}
+
+@test "build_service_account: a missing IAM role is created and its ARN annotates the service account" {
+  export IAM='{"ENABLED":"true","PREFIX":"test-prefix"}'
+  export ACTION="create"
+  _mock_aws_role_created_on_demand
+
   run bash -c 'source "$SCRIPT"'
 
+  assert_equal "$status" "0"
+  assert_contains "$output" "🔍 Looking for IAM role: test-prefix-test-scope-123"
+  assert_contains "$output" "📝 IAM role 'test-prefix-test-scope-123' does not exist, creating it"
+  assert_contains "$output" "📝 Creating IAM role: test-prefix-test-scope-123"
+  assert_contains "$output" "✅ IAM role created successfully"
+  assert_contains "$output" "📝 Building service account template: /templates/service_account.yaml"
+  assert_contains "$output" "✅ Service account template built successfully"
+  assert_command_order "$AWS_LOG" "iam get-role --role-name test-prefix-test-scope-123" "iam create-role --role-name test-prefix-test-scope-123"
+  [[ "$(tail -n 1 "$AWS_LOG")" == "iam get-role --role-name test-prefix-test-scope-123"* ]] || false
+  local file="$OUTPUT_DIR/service_account-test-scope-123.yaml"
+  assert_equal "$(jq -r .role_arn "$file")" "arn:aws:iam::123456789012:role/nullplatform/custom-scopes/test-prefix-test-scope-123"
+  assert_equal "$(jq -r .service_account_name "$file")" "test-prefix-test-scope-123"
+}
+
+@test "build_service_account: a missing IAM role that cannot be created stops the build" {
+  export IAM='{"ENABLED":"true","PREFIX":"test-prefix"}'
+  export ACTION="create"
+  _mock_aws_role_created_on_demand
+  aws() {
+    echo "$*" >> "$AWS_LOG"
+    case "$*" in
+      *"iam get-role"*)
+        echo "An error occurred (NoSuchEntity) when calling the GetRole operation: The role with name test-prefix-test-scope-123 cannot be found." >&2
+        return 254
+        ;;
+      *"eks describe-cluster"*) echo "https://oidc.eks.us-east-1.amazonaws.com/id/ABCDEF1234567890" ;;
+      *"sts get-caller-identity"*) echo "123456789012" ;;
+      *"iam create-role"*)
+        echo "An error occurred (AccessDenied) when calling the CreateRole operation" >&2
+        return 254
+        ;;
+    esac
+  }
+  export -f aws
+
+  run bash -c 'source "$SCRIPT"; echo NEXT_STEP_RAN'
+
   assert_equal "$status" "1"
-  assert_contains "$output" "❌ Failed to find IAM role 'test-prefix-test-scope-123'"
-  assert_contains "$output" "💡 Possible causes:"
-  assert_contains "$output" "The IAM role may not exist or the agent lacks IAM permissions"
-  assert_contains "$output" "🔧 How to fix:"
+  assert_contains "$output" "📝 IAM role 'test-prefix-test-scope-123' does not exist, creating it"
+  assert_contains "$output" "❌ Failed to create IAM role 'test-prefix-test-scope-123': An error occurred (AccessDenied) when calling the CreateRole operation"
+  [[ "$output" != *"Service account template built successfully"* ]] || false
+  [[ "$output" != *NEXT_STEP_RAN* ]] || false
+  [ ! -f "$OUTPUT_DIR/service_account-test-scope-123.yaml" ]
 }
 
 # =============================================================================
