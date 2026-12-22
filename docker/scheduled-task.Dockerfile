@@ -2,7 +2,7 @@
 #
 # scheduled-task scope image — the scheduled_task scope. Leaner than containers,
 # but keeps its apk tooling: customer overrides on top of it call yq.
-FROM public.ecr.aws/nullplatform/scopes/worker-bridge:2.0.9
+FROM public.ecr.aws/nullplatform/scopes/worker-bridge:2.0.10
 
 # aws-cli: the k8s scope scripts this overlay runs on top of call `aws` (sts
 # assume-role first of all, then IAM and ECR); without it every action fails at
