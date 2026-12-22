@@ -38,6 +38,42 @@ setup() {
   export -f gomplate
   aws() { echo "aws must not be called" >&2; return 1; }
   export -f aws
+  export TRACE_LOG="$BATS_TEST_TMPDIR/trace.log"
+  np_scope_step_begin() { echo "begin $*" >> "$TRACE_LOG"; }
+  np_scope_step_end() { echo "end $*" >> "$TRACE_LOG"; }
+  export -f np_scope_step_begin np_scope_step_end
+}
+
+_mock_aws_role() {
+  export CLUSTER_NAME="test-cluster"
+  export AWS_LOG="$BATS_TEST_TMPDIR/aws.log"
+  export ROLE_CREATED="$BATS_TEST_TMPDIR/role-created"
+  export CONTEXT='{
+    "scope":{"id":"555","slug":"s","dimensions":{"environment":"Staging"}},
+    "application":{"id":"123","slug":"a"},
+    "account":{"id":"1","slug":"acc","organization_id":"9"},
+    "namespace":{"id":"2","slug":"ns"}
+  }'
+  aws() {
+    echo "$*" >> "$AWS_LOG"
+    case "$*" in
+      *"iam get-role"*)
+        if [ -f "$ROLE_CREATED" ]; then
+          echo "arn:aws:iam::000000000000:role/nullplatform/custom-scopes/p-555"
+          return 0
+        fi
+        echo "An error occurred (NoSuchEntity) when calling the GetRole operation: The role with name p-555 cannot be found." >&2
+        return 254
+        ;;
+      *"eks describe-cluster"*) echo "https://oidc.eks.us-east-1.amazonaws.com/id/EXAMPLE" ;;
+      *"sts get-caller-identity"*) echo "000000000000" ;;
+      *"iam create-role"*)
+        : > "$ROLE_CREATED"
+        echo '{"Role":{"Arn":"arn:aws:iam::000000000000:role/nullplatform/custom-scopes/p-555"}}'
+        ;;
+    esac
+  }
+  export -f aws
 }
 
 teardown() {
@@ -74,11 +110,53 @@ teardown() {
   assert_equal "$(ls "$OUTPUT_DIR" | wc -l | tr -d ' ')" "0"
 }
 
-@test "ensure_service_account: irsa mode builds nothing and calls no aws" {
+@test "ensure_service_account: irsa mode with an existing role applies its service account without creating a role" {
   export IAM='{"ENABLED":true,"PREFIX":"p","ROLE":{"POLICIES":[]}}'
+  _mock_aws_role
+  : > "$ROLE_CREATED"
   run bash -c 'source "$SCRIPT"'
   assert_equal "$status" "0"
+  assert_contains "$output" "✅ Service account 'nullplatform/p-555' applied"
+  assert_equal "$(jq -r .role_arn "$APPLIED")" "arn:aws:iam::000000000000:role/nullplatform/custom-scopes/p-555"
+  assert_equal "$(jq -r .iam_mode "$APPLIED")" "irsa"
+  [[ "$(cat "$AWS_LOG")" != *"create-role"* ]] || false
+  [ ! -f "$TRACE_LOG" ]
   assert_equal "$(ls "$OUTPUT_DIR" | wc -l | tr -d ' ')" "0"
+}
+
+@test "ensure_service_account: irsa mode on a scope created before IAM was on creates its role and applies its service account" {
+  export IAM='{"ENABLED":true,"PREFIX":"p","ROLE":{"POLICIES":[]}}'
+  _mock_aws_role
+  run bash -c 'source "$SCRIPT"'
+  assert_equal "$status" "0"
+  assert_contains "$output" "📝 IAM role 'p-555' does not exist, creating it"
+  assert_contains "$output" "✅ IAM role created successfully"
+  assert_contains "$output" "✅ Service account 'nullplatform/p-555' applied"
+  assert_equal "$(jq -r .role_arn "$APPLIED")" "arn:aws:iam::000000000000:role/nullplatform/custom-scopes/p-555"
+  assert_equal "$(cat "$TRACE_LOG")" "begin create-iam-role --title Create IAM role 'p-555'
+end 0"
+  assert_equal "$(ls "$OUTPUT_DIR" | wc -l | tr -d ' ')" "0"
+}
+
+@test "ensure_service_account: a role that cannot be created fails the deployment before applying anything" {
+  export IAM='{"ENABLED":true,"PREFIX":"p","ROLE":{"POLICIES":[]}}'
+  _mock_aws_role
+  aws() {
+    case "$*" in
+      *"iam get-role"*) echo "An error occurred (NoSuchEntity) when calling the GetRole operation: The role with name p-555 cannot be found." >&2; return 254 ;;
+      *"eks describe-cluster"*) echo "https://oidc.eks.us-east-1.amazonaws.com/id/EXAMPLE" ;;
+      *"sts get-caller-identity"*) echo "000000000000" ;;
+      *"iam create-role"*) echo "An error occurred (AccessDenied) when calling the CreateRole operation" >&2; return 254 ;;
+    esac
+  }
+  export -f aws
+  run bash -c 'source "$SCRIPT"; echo "the next step ran"'
+  assert_equal "$status" "1"
+  assert_contains "$output" "❌ Failed to create IAM role 'p-555': An error occurred (AccessDenied) when calling the CreateRole operation"
+  [[ "$output" != *"the next step ran"* ]] || false
+  [ ! -f "$APPLIED" ]
+  assert_equal "$(tail -n 1 "$TRACE_LOG")" "end 1"
+  assert_equal "$(find "$OUTPUT_DIR" -name '*.yaml' | wc -l | tr -d ' ')" "0"
 }
 
 @test "ensure_service_account: gke mode builds np-<app>-<env> in the deployment's namespace" {
@@ -117,6 +195,8 @@ teardown() {
 }
 
 @test "ensure_service_account: leaves the shell options and ACTION of the next steps as they were" {
+  _mock_aws_role
+  : > "$ROLE_CREATED"
   for iam in '{"ENABLED":false}' '{"ENABLED":true,"PREFIX":"p","ROLE":{"POLICIES":[]}}' '{"ENABLED":true,"MODE":"gke"}'; do
     export IAM="$iam"
     run bash -c 'export ACTION=apply; before="$-:$SHELLOPTS"; source "$SCRIPT"; echo "options:$([ "$-:$SHELLOPTS" = "$before" ] && echo same || echo "changed to $-:$SHELLOPTS")"; echo "action:$ACTION"; false; echo "a failing command did not stop the next step"'

@@ -44,6 +44,11 @@ setup() {
     return 0
   }
   export -f rm
+
+  export TRACE_LOG="$OUTPUT_DIR/trace.log"
+  np_scope_step_begin() { echo "begin $*" >> "$TRACE_LOG"; }
+  np_scope_step_end() { echo "end $*" >> "$TRACE_LOG"; }
+  export -f np_scope_step_begin np_scope_step_end
 }
 
 teardown() {
@@ -285,6 +290,8 @@ _mock_aws_role_created_on_demand() {
   local file="$OUTPUT_DIR/service_account-test-scope-123.yaml"
   assert_equal "$(jq -r .role_arn "$file")" "arn:aws:iam::123456789012:role/nullplatform/custom-scopes/test-prefix-test-scope-123"
   assert_equal "$(jq -r .service_account_name "$file")" "test-prefix-test-scope-123"
+  assert_equal "$(cat "$TRACE_LOG")" "begin create-iam-role --title Create IAM role 'test-prefix-test-scope-123'
+end 0"
 }
 
 @test "build_service_account: a missing IAM role that cannot be created stops the build" {
@@ -316,6 +323,8 @@ _mock_aws_role_created_on_demand() {
   [[ "$output" != *"Service account template built successfully"* ]] || false
   [[ "$output" != *NEXT_STEP_RAN* ]] || false
   [ ! -f "$OUTPUT_DIR/service_account-test-scope-123.yaml" ]
+  assert_equal "$(cat "$TRACE_LOG")" "begin create-iam-role --title Create IAM role 'test-prefix-test-scope-123'
+end 1"
 }
 
 # =============================================================================

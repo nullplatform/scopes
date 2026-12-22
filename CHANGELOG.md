@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - k8s scopes run as a Kubernetes service account of their own when `IAM.ENABLED` is off: `nullplatform-scope-<scope id>`, with no IAM role and no annotation. The scope's create builds it and its delete removes it. A scope created before gets it on its next deployment, and its pods move to it from the namespace's `default` service account. The agent needs to create, patch and delete `serviceaccounts` in the scopes' namespaces. With `IAM.ENABLED` on nothing changes
 - Fix: a k8s deployment fails at once and names the cause when an ALB subnet runs out of IP addresses or an invalid ingress blocks its ALB group
 - k8s scope creation creates the scope's IAM role when it is missing while building its service account, and a failed role lookup says whether the agent lacks `iam:GetRole` or AWS could not be reached
+- k8s scopes created before `IAM.ENABLED` was turned on get their IAM role and service account on their next deployment, and a failed role lookup says whether the agent lacks `iam:GetRole` or AWS could not be reached
 
 ## [1.24.0] - 2026-12-22
 - k8s scopes also read `traffic_proxy` (`nginx` or `istio`) from `traffic_manager.traffic_proxy` in the container-orchestration provider. `scope-configurations` takes precedence over it, and it takes precedence over the `TRAFFIC_PROXY` environment variable. Nothing changes while it is not set
