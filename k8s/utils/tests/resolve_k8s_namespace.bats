@@ -16,7 +16,7 @@ setup() {
 
   export KUBECTL_LOG="$(mktemp)"
   export FAILURE_LOG="$(mktemp)"
-  unset NAMESPACE_OVERRIDE K8S_NAMESPACE GATEWAY_NAMESPACE
+  unset NAMESPACE_OVERRIDE K8S_NAMESPACE GATEWAY_NAMESPACE TELEMETRY_REQUIRE_SCOPE_IN_CLUSTER
   export K8S_SERVICE_ACCOUNT_NAMESPACE_FILE="$BATS_TEST_TMPDIR/serviceaccount-namespace"
 
   # Cluster state the kubectl mock answers from
@@ -129,11 +129,37 @@ assert_no_namespace_read() {
   CONTEXT=$(echo "$CONTEXT" | jq '.providers["scope-configurations"].cluster.namespace = "apps"')
   export MOCK_SCOPE_NS="apps"
 
-  # read actions pass only the container-orchestration value
+  # some callers pass a narrower value
   resolve_k8s_namespace "nullplatform"
 
   assert_equal "$K8S_NAMESPACE" "apps"
   assert_no_namespace_read
+}
+
+@test "resolve_k8s_namespace: a scope in the container-orchestration namespace stays there when scope-configurations names another one" {
+  CONTEXT=$(echo "$CONTEXT" | jq '
+    .providers["container-orchestration"].cluster.namespace = "apps"
+    | .providers["scope-configurations"].cluster.namespace = "team-a"')
+  export MOCK_SCOPE_NS="apps"
+  export MOCK_NAMESPACES="apps="
+
+  # day-2 actions pass the value k8s_configured_namespace picks
+  resolve_k8s_namespace "team-a"
+
+  assert_equal "$K8S_NAMESPACE" "apps"
+  assert_no_namespace_read
+}
+
+@test "resolve_k8s_namespace: a pattern in the configuration trusts no namespace by name" {
+  CONTEXT=$(echo "$CONTEXT" | jq '.providers["container-orchestration"].cluster.namespace = "{.namespace.slug}"')
+  export MOCK_SCOPE_NS="payments"
+  export MOCK_NAMESPACES="payments="
+
+  run resolve_k8s_namespace "apps"
+
+  [ "$status" -eq 1 ]
+  assert_contains "$output" "has objects only in namespaces not managed by nullplatform: payments"
+  assert_equal "$(cat "$FAILURE_LOG")" "NamespaceNotManaged"
 }
 
 @test "resolve_k8s_namespace: the configured namespace is also read from NAMESPACE_OVERRIDE and K8S_NAMESPACE" {
@@ -443,4 +469,44 @@ assert_no_namespace_read() {
   export MOCK_PODS_NS="payments"
 
   assert_equal "$(k8s_namespace_of_pods "application_id=4000")" "payments"
+}
+
+# =============================================================================
+# k8s_scope_runs_here
+# =============================================================================
+@test "k8s_scope_runs_here: off by default, it never calls kubectl" {
+  unset TELEMETRY_REQUIRE_SCOPE_IN_CLUSTER
+  run k8s_scope_runs_here "scope-1"
+  [ "$status" -eq 0 ]
+  [ ! -s "$KUBECTL_LOG" ]
+}
+
+@test "k8s_scope_runs_here: succeeds when the cluster has objects of the scope" {
+  export TELEMETRY_REQUIRE_SCOPE_IN_CLUSTER=true
+  export MOCK_SCOPE_NS="payments\n"
+  run k8s_scope_runs_here "scope-1"
+  [ "$status" -eq 0 ]
+  grep -qF "get deployments,services,cronjobs,jobs -A -l scope_id=scope-1" "$KUBECTL_LOG"
+}
+
+@test "k8s_scope_runs_here: fails when the cluster has no object of the scope" {
+  export TELEMETRY_REQUIRE_SCOPE_IN_CLUSTER=true
+  run k8s_scope_runs_here "scope-1"
+  [ "$status" -eq 1 ]
+  assert_contains "$output" "scope scope-1 has no deployments, services, cronjobs or jobs in this cluster"
+}
+
+@test "k8s_scope_runs_here: succeeds when the lookup fails, as it cannot tell" {
+  export TELEMETRY_REQUIRE_SCOPE_IN_CLUSTER=true
+  export MOCK_LOOKUP_ERROR="forbidden"
+  run k8s_scope_runs_here "scope-1"
+  [ "$status" -eq 0 ]
+  assert_contains "$output" "could not check whether scope scope-1 runs in this cluster"
+}
+
+@test "k8s_scope_runs_here: without a scope id it never calls kubectl" {
+  export TELEMETRY_REQUIRE_SCOPE_IN_CLUSTER=true
+  run k8s_scope_runs_here ""
+  [ "$status" -eq 0 ]
+  [ ! -s "$KUBECTL_LOG" ]
 }

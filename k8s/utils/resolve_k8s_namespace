@@ -15,8 +15,8 @@
 # name cannot contain "{", so a value without one is used as is.
 #
 # Anyone who can create an object can set its labels, so the scope's objects
-# only count in a trusted namespace: the configured fixed name, the default
-# "nullplatform", or one labeled nullplatform=true. A pattern never renders a
+# only count in a trusted namespace: a fixed name the configuration sets, the
+# default "nullplatform", or one labeled nullplatform=true. A pattern never renders a
 # reserved namespace, since its input comes from nullplatform, not from the
 # cluster, and reuses an existing namespace only if it is labeled.
 #
@@ -66,13 +66,31 @@ _k8s_namespace_state() {
     -o jsonpath='{.metadata.name}/{.metadata.labels.nullplatform}'
 }
 
+# Every fixed namespace the configuration sets, one per line, not only the one
+# (callers must not overwrite NAMESPACE_OVERRIDE or K8S_NAMESPACE before resolving)
+# k8s_configured_namespace picks: a scope placed under one source stays found
+# when another source names a different namespace. Patterns are skipped; a
+# rendered namespace is trusted only by its label.
+_k8s_configured_namespace_candidates() {
+  local value
+  for value in \
+    "${NAMESPACE_OVERRIDE:-}" \
+    "${K8S_NAMESPACE:-}" \
+    "$(echo "$CONTEXT" | jq -r '.providers["scope-configurations"].cluster.namespace // empty' 2>/dev/null)" \
+    "$(echo "$CONTEXT" | jq -r '.providers["container-orchestration"].cluster.namespace // empty' 2>/dev/null)"; do
+    if [ -n "$value" ] && [[ "$value" != *"{"* ]]; then
+      printf '%s\n' "$value"
+    fi
+  done
+  return 0
+}
+
 # Returns 0 when a namespace is trusted, 1 when not and 2 when it cannot be
-# read. Read actions pass only the container-orchestration value, so the
-# configured namespace is also read as k8s/scope/build_context reads it.
+# read.
 _k8s_namespace_is_trusted() {
   local name="$1" configured="$2"
   if [ "$name" = "$configured" ] || [ "$name" = "$K8S_DEFAULT_NAMESPACE" ] \
-    || [ "$name" = "$(k8s_configured_namespace)" ]; then
+    || grep -qxF -- "$name" <<< "$(_k8s_configured_namespace_candidates)"; then
     return 0
   fi
   _k8s_namespace_state "$name" || return 2
@@ -124,6 +142,24 @@ _k8s_namespace_unreadable() {
 # the pods up instead of resolving the namespace.
 k8s_namespace_of_pods() {
   kubectl get pods -A -l "$1" -o jsonpath='{.items[0].metadata.namespace}' 2>/dev/null || true
+}
+
+# Whether this cluster holds any object of the scope. Telemetry reads (logs,
+# metrics) carry no scope dimensions and reach the agent of every cluster; with
+# TELEMETRY_REQUIRE_SCOPE_IN_CLUSTER=true, the ones without the scope refuse the
+# read. Returns 1 only when the lookup succeeds and finds nothing; a failed
+# lookup warns and returns 0, as do an empty scope id and the default (off).
+k8s_scope_runs_here() {
+  [ "${TELEMETRY_REQUIRE_SCOPE_IN_CLUSTER:-false}" = "true" ] || return 0
+  [ -n "${1:-}" ] || return 0
+  if ! _k8s_kubectl get deployments,services,cronjobs,jobs -A -l "scope_id=$1" \
+    -o jsonpath='{range .items[*]}{.metadata.namespace}{"\n"}{end}'; then
+    echo "Warning: could not check whether scope $1 runs in this cluster, answering anyway: $K8S_ERR" >&2
+    return 0
+  fi
+  [ -n "$K8S_OUT" ] && return 0
+  echo "Error: scope $1 has no deployments, services, cronjobs or jobs in this cluster (TELEMETRY_REQUIRE_SCOPE_IN_CLUSTER=true)" >&2
+  return 1
 }
 
 resolve_k8s_namespace() {

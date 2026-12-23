@@ -8,6 +8,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 - Fix: scope workflow traces no longer lose their sub-steps (403) with an account-level agent API key; events carry the deployment's or scope's NRN
 
+## [1.25.0] - 2026-12-23
+- k8s scopes run as a Kubernetes service account of their own when `IAM.ENABLED` is off: `<IAM.PREFIX>-<scope id>`, the name IAM gives it, or `nullplatform-scope-<scope id>` without a prefix, with no IAM role and no annotation. The scope's create builds it and its delete removes it. A scope created before gets it on its next deployment, and its pods move to it from the namespace's `default` service account. The agent needs to create, patch and delete `serviceaccounts` in the scopes' namespaces. With `IAM.ENABLED` on nothing changes
+- k8s scopes created before `IAM.ENABLED` was turned on get their IAM role and service account on their next deployment, and a failed role lookup says whether the agent lacks `iam:GetRole` or AWS could not be reached
+- k8s scopes with `IAM.MODE: pod_identity` recreate a missing pod identity association on their next deployment. The agent needs `eks:ListPodIdentityAssociations`
+
+## [1.24.0] - 2026-12-22
+- k8s scopes also read `traffic_proxy` (`nginx` or `istio`) from `traffic_manager.traffic_proxy` in the container-orchestration provider. `scope-configurations` takes precedence over it, and it takes precedence over the `TRAFFIC_PROXY` environment variable. Nothing changes while it is not set
+- Fix: a k8s deployment fails at once and names the cause when an ALB subnet runs out of IP addresses or an invalid ingress blocks its ALB group
+- k8s scope metrics pick their source from the organization's metrics provider: a Datadog provider (`credentials.api_key`) queries Datadog, a Prometheus one (`server.url`) queries Prometheus, from the same `scopes/containers` image. The `containers-datadog` image is no longer published: an agent that ran it pins `scopes/containers` with no `NP_OVERRIDES_PATH`. `datadog/` stays as a deprecated compatibility overlay that forces the Datadog source, so legacy channels passing `--overrides-path=.../datadog` keep working unchanged
+
+## [1.23.1] - 2026-12-21
+- The containers and scheduled-task images run on worker-bridge 2.0.10 with sqlite-libs 3.54.1-r1, and kube-logger and kubectl 1.37.4 built with Go 1.26.12 and golang.org/x/net 0.64.0
+
+## [1.23.0] - 2026-12-15
+- Fix: deleting a k8s scope removes its Route53 record when it points to another load balancer, such as one replaced when the cluster was recreated. The delete used to fail reporting missing Route53 permissions. Route53 errors now show the AWS message
+- k8s scopes can run under a Kubernetes service account for GKE Workload Identity with `IAM.MODE: gke`: no AWS calls, no IAM role and no EKS annotation. The service account is shared by the scopes of an application in an environment and named `np-<application id>-<environment>`, where the environment is the lowercased value of the scope dimension in `IAM.DIMENSION` (default `environment`, which must match the service's `identity_dimension`). A value that is not a DNS-1123 label, or a name over 63 characters, fails. A service can grant GCP roles to the service account's Workload Identity principal when it is linked, before the scope exists. Deleting the last scope of the application with that dimension value deletes the service account; if the scopes cannot be listed, or a listed scope has no dimensions, it is kept with a warning. A deployment creates the service account when it is missing and fails if it cannot apply it; deleting or rolling back a deployment never deletes it. `k8s_modifiers` labels named `application_id` or `environment` are left out of it
+- Fix: the scheduled-task image ships yq, like the containers image. Override steps that call it failed with `yq: command not found`
+- Fix: a k8s scope creation with ALB autocreate on provisions a new ALB when the provider lists an ALB that does not exist in AWS.
+- Fix: ALB autocreate runs only on k8s scope creation. Scope deletion and deployments could register an ALB name in the provider that nothing created
+
+## [1.22.6] - 2026-12-10
+- Fix: k8s and scheduled task scope logs pass their arguments to kube-logger as given, without a second round of shell parsing. A filter containing `$` or `"` used to reach it altered
+- Fix: restart, pause/resume autoscaling, set instances, kill instance and diagnose of a k8s scope fall back to the namespace the deployment is configured with, the scope-configurations provider and `NAMESPACE_OVERRIDE` included, when the scope's objects cannot be found or listed. They used to fall back to the container-orchestration provider or `K8S_NAMESPACE` only. Diagnose also looks the scope up by its id when the context does not carry it
+- Fix: a k8s scope placed in a namespace one configuration source names keeps being found there when another source names a different namespace, for deployments and day-2 actions alike. Only the namespace of the source that takes precedence used to count, so a scope in a namespace without the `nullplatform=true` label failed with `NamespaceNotManaged`
+- k8s and scheduled task scopes can refuse log and metric reads for a scope this cluster does not run (`TELEMETRY_REQUIRE_SCOPE_IN_CLUSTER=true`, off by default), so organizations with several clusters get the answer of the cluster that runs it
+
+## [1.22.5] - 2026-12-09
+- Fix: run-once scheduled task scopes with the `qualified` or `custom` naming strategy start their Job and report its result. The Job referenced its Secrets by the `ids` names, so its pod never started (`CreateContainerConfigError`), and the deploy waited for a Job of that name until it timed out
+
+## [1.22.4] - 2026-12-09
+- Security patch: the containers and scheduled-task images run kubectl 1.37.4 and sqlite-libs 3.54.1, which clears their remaining known vulnerabilities
+
+## [1.22.3] - 2026-12-04
+- Security patch: the containers image no longer bundles OpenTofu and helm, which the scopes do not run, removing the vulnerabilities they carried
+
+## [1.22.2] - 2026-12-04
+- Security patch: the scope images run on worker-bridge 2.0.9 (np 2.13.1) with OpenTofu 1.13.11, kubectl 1.37.3, helm 3.22.1 and a rebuilt kube-logger, which clears known vulnerabilities in the images
+
+## [1.22.1] - 2026-12-03
+- k8s scopes with Route53 DNS keep the ALB of their existing ingress when they have no Route53 record
+- k8s scopes can stop reusing the ALB of their Route53 record with `ALB_ROUTE53_LOOKUP_ENABLED: false`
+- k8s scopes can create their IAM role under another IAM path with `IAM.PATH` (default `/nullplatform/custom-scopes/`)
+
 ## [1.22.0] - 2026-11-27
 - k8s scopes can limit the visibility options of the create form with `VISIBILITY_OPTIONS` (default `public,internal`). With a single option, e.g. `template_env_vars = { VISIBILITY_OPTIONS = "internal" }` in `scope_definition`, the form hides the Visibility selector and new scopes get that option; the spec keeps accepting both values, so existing scopes stay valid. The render fails on an unknown value or on a `DEFAULT_VISIBILITY` it does not offer
 - k8s scopes can rename the visibility options of the create form with `VISIBILITY_PUBLIC_LABEL` (default "Internet") and `VISIBILITY_INTERNAL_LABEL` (default "Private"), e.g. `template_env_vars = { VISIBILITY_INTERNAL_LABEL = "Internal" }` in `scope_definition`. Only the text changes; scopes are still stored as `public` or `internal`

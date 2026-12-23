@@ -67,3 +67,10 @@ full_context() {
   [ "$status" -ne 0 ]
   assert_contains "$output" "Missing required parameters: APPLICATION_ID"
 }
+
+@test "build_context: rejects a limit that is not a number" {
+  NP_ACTION_CONTEXT='{"notification":{"arguments":{"application_id":"1","limit":"ten"}}}' run bash "$BUILD_CONTEXT"
+
+  [ "$status" -eq 1 ]
+  assert_contains "$output" "Error: limit must be a number, got 'ten'"
+}

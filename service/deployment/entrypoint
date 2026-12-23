@@ -70,10 +70,10 @@ case "$SERVICE_ACTION" in
     ;;
 esac
 
-CMD="np service workflow exec --workflow $WORKFLOW_PATH --build-context --include-secrets"
+CMD=(np service workflow exec --workflow "$WORKFLOW_PATH" --build-context --include-secrets)
 
 if [ "$NEEDS_PARAMS" = "false" ] && np service workflow exec --help 2>&1 | grep -q "\-\-no-params"; then
-  CMD="$CMD --no-params"
+  CMD+=(--no-params)
 fi
 
 IFS=',' read -ra OVERRIDE_PATHS <<< "$OVERRIDES_PATH"
@@ -82,7 +82,7 @@ for path in "${OVERRIDE_PATHS[@]}"; do
   path=$(echo "$path" | xargs)
   OVERRIDE_WORKFLOW_PATH="$path/deployment/workflows/$ACTION_TO_EXECUTE.yaml"
   if [[ -f "$OVERRIDE_WORKFLOW_PATH" ]]; then
-    CMD="$CMD --overrides $OVERRIDE_WORKFLOW_PATH"
+    CMD+=(--overrides "$OVERRIDE_WORKFLOW_PATH")
   fi
 done
 
@@ -97,12 +97,12 @@ if command -v deployment_lock_applies >/dev/null 2>&1 && deployment_lock_applies
   export NP_DEPLOY_LOCK_NAMESPACE
   deployment_lock_try_acquire
   if [ $? -eq 1 ]; then
-    LOCK_WAIT_CMD="np service workflow exec --no-output --workflow $SERVICE_PATH/deployment/workflows/lock_wait.yaml --build-context --include-secrets"
+    LOCK_WAIT_CMD=(np service workflow exec --no-output --workflow "$SERVICE_PATH/deployment/workflows/lock_wait.yaml" --build-context --include-secrets)
     if np service workflow exec --help 2>&1 | grep -q "\-\-no-params"; then
-      LOCK_WAIT_CMD="$LOCK_WAIT_CMD --no-params"
+      LOCK_WAIT_CMD+=(--no-params)
     fi
-    echo "Another action is running on scope $SCOPE_ID, waiting for it: $LOCK_WAIT_CMD"
-    eval $LOCK_WAIT_CMD || exit 1
+    echo "Another action is running on scope $SCOPE_ID, waiting for it: ${LOCK_WAIT_CMD[*]}"
+    "${LOCK_WAIT_CMD[@]}" || exit 1
   fi
 
   if deployment_lock_held; then
@@ -117,5 +117,5 @@ if command -v deployment_lock_applies >/dev/null 2>&1 && deployment_lock_applies
   fi
 fi
 
-echo "Executing command: $CMD"
-eval $CMD
+echo "Executing command: ${CMD[*]}"
+"${CMD[@]}"

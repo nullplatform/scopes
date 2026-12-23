@@ -58,6 +58,10 @@ parse_args() {
                 ;;
             -l|--limit)
                 LIMIT="$2"
+                if [[ ! "$LIMIT" =~ ^[0-9]+$ ]]; then
+                    echo "Error: --limit must be a number" >&2
+                    exit 1
+                fi
                 shift 2
                 ;;
             -t|--next-page-token)
@@ -163,24 +167,24 @@ get_pod_logs() {
     local pod_name="$1"
     local since_time="$2"
     local pod_limit="$3"
-    local namespace_arg=""
-    
+    local kubectl_args=()
+
     if [[ -n "$NAMESPACE" ]]; then
-        namespace_arg="-n $NAMESPACE"
+        kubectl_args+=(-n "$NAMESPACE")
     fi
-    
-    local kubectl_args="$namespace_arg logs $pod_name -c $DEFAULT_CONTAINER_NAME --timestamps=true"
-    
+
+    kubectl_args+=(logs "$pod_name" -c "$DEFAULT_CONTAINER_NAME" --timestamps=true)
+
     # Add since-time if provided
-    if [[ -n "$since_time" ]]; then
-        kubectl_args="$kubectl_args --since-time=$since_time"
+    if [[ "$since_time" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$ ]]; then
+        kubectl_args+=("--since-time=$since_time")
     fi
-    
+
     # Add limit bytes (approximate)
     local limit_bytes=$((pod_limit * 3072))
-    kubectl_args="$kubectl_args --limit-bytes=$limit_bytes"
-    
-    kubectl $kubectl_args 2>/dev/null || echo ""
+    kubectl_args+=("--limit-bytes=$limit_bytes")
+
+    kubectl "${kubectl_args[@]}" 2>/dev/null || echo ""
 }
 
 # Function to validate timestamp format (RFC3339/ISO8601)
