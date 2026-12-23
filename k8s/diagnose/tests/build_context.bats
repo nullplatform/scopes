@@ -2,6 +2,8 @@
 # Unit tests for diagnose/build_context - diagnostic context preparation
 
 setup() {
+  # A NAMESPACE_OVERRIDE exported by the caller would change the expected fallback
+  unset NAMESPACE_OVERRIDE
   export PROJECT_ROOT="$(cd "$BATS_TEST_DIRNAME/../../.." && pwd)"
   source "$PROJECT_ROOT/testing/assertions.sh"
 
@@ -22,6 +24,8 @@ setup() {
 
   kubectl() {
     case "$*" in
+      # The scope lookup finds no objects: the configured namespace is used
+      "get deployments,services,cronjobs,jobs -A "*) ;;
       *"app.kubernetes.io/name=aws-load-balancer-controller"*) echo '{"items":[]}' ;;
       *"app=aws-alb-ingress-controller"*) echo '{"items":[]}' ;;
       *"get pods"*)        echo '{"items":[{"metadata":{"name":"test-pod"}}]}' ;;
@@ -45,6 +49,8 @@ setup() {
 }
 
 teardown() {
+  unset NAMESPACE_OVERRIDE
+  rm -f "${KUBECTL_ARGS_FILE:-}"
   rm -rf "$NP_OUTPUT_DIR"
   unset K8S_NAMESPACE SCOPE_ID NP_OUTPUT_DIR NP_ACTION_CONTEXT CONTEXT
   unset LABEL_SELECTOR SCOPE_LABEL_SELECTOR NAMESPACE ALB_CONTROLLER_NAMESPACE
@@ -87,6 +93,20 @@ run_build_context() {
   assert_contains "$output" "FAILURE NamespaceNotManaged"
   assert_contains "$output" "Diagnosing namespace 'untrusted'"
   assert_contains "$output" "namespace=untrusted"
+}
+
+@test "build_context: looks the scope up by SCOPE_ID when CONTEXT carries no scope id" {
+  kubectl() {
+    case "$*" in
+      "get deployments,services,cronjobs,jobs -A -l scope_id=scope-123 "*) printf 'scope-ns\n' ;;
+      "get namespace scope-ns "*) printf 'scope-ns/true' ;;
+      *) echo '{"items":[]}' ;;
+    esac
+  }
+
+  run_build_context
+
+  assert_equal "$NAMESPACE" "scope-ns"
 }
 
 # =============================================================================
@@ -140,6 +160,7 @@ run_build_context() {
 @test "build_context: secrets.json excludes sensitive data field" {
   kubectl() {
     case "$*" in
+      "get deployments,services,cronjobs,jobs -A "*) ;;
       *"get secrets"*)
         echo '{"items":[{"metadata":{"name":"my-secret"},"data":{"password":"c2VjcmV0"}}]}'
         ;;
@@ -159,7 +180,12 @@ run_build_context() {
 # Empty Results Handling
 # =============================================================================
 @test "build_context: handles kubectl returning empty results" {
-  kubectl() { echo '{"items":[]}'; }
+  kubectl() {
+    case "$*" in
+      "get deployments,services,cronjobs,jobs -A "*) ;;
+      *) echo '{"items":[]}' ;;
+    esac
+  }
   export -f kubectl
 
   run_build_context
@@ -175,6 +201,7 @@ run_build_context() {
 @test "build_context: tries legacy ALB controller label when new one has no pods" {
   kubectl() {
     case "$*" in
+      "get deployments,services,cronjobs,jobs -A "*) ;;
       *"app.kubernetes.io/name=aws-load-balancer-controller"*)
         echo '{"items":[]}'
         ;;
@@ -195,6 +222,7 @@ run_build_context() {
 @test "build_context: collects ALB controller logs when pods exist" {
   kubectl() {
     case "$*" in
+      "get deployments,services,cronjobs,jobs -A "*) ;;
       *"app.kubernetes.io/name=aws-load-balancer-controller"*)
         echo '{"items":[{"metadata":{"name":"alb-controller-pod"}}]}'
         ;;
@@ -219,6 +247,7 @@ run_build_context() {
 @test "build_context: healthy running pod is not flagged as problematic" {
   kubectl() {
     case "$*" in
+      "get deployments,services,cronjobs,jobs -A "*) ;;
       *"get pods"*)
         echo '{"items":[{
           "metadata":{"name":"healthy-pod"},
@@ -244,6 +273,7 @@ run_build_context() {
 @test "build_context: pod in CrashLoopBackOff is flagged as problematic" {
   kubectl() {
     case "$*" in
+      "get deployments,services,cronjobs,jobs -A "*) ;;
       *"get pods"*)
         echo '{"items":[{
           "metadata":{"name":"crash-pod"},
@@ -272,6 +302,7 @@ run_build_context() {
 @test "build_context: pod in Pending phase is flagged as problematic" {
   kubectl() {
     case "$*" in
+      "get deployments,services,cronjobs,jobs -A "*) ;;
       *"get pods"*)
         echo '{"items":[{
           "metadata":{"name":"pending-pod"},
@@ -293,6 +324,7 @@ run_build_context() {
 @test "build_context: pod with terminating deletionTimestamp is flagged as problematic" {
   kubectl() {
     case "$*" in
+      "get deployments,services,cronjobs,jobs -A "*) ;;
       *"get pods"*)
         echo '{"items":[{
           "metadata":{"name":"terminating-pod","deletionTimestamp":"2026-01-01T00:00:00Z"},
@@ -314,6 +346,7 @@ run_build_context() {
 @test "build_context: pod with failed init container is flagged as problematic" {
   kubectl() {
     case "$*" in
+      "get deployments,services,cronjobs,jobs -A "*) ;;
       *"get pods"*)
         echo '{"items":[{
           "metadata":{"name":"init-fail-pod"},
@@ -341,6 +374,7 @@ run_build_context() {
 @test "build_context: captures describe and current logs for problematic pod" {
   kubectl() {
     case "$*" in
+      "get deployments,services,cronjobs,jobs -A "*) ;;
       *"get pods"*)
         echo '{"items":[{
           "metadata":{"name":"crash-pod"},
@@ -377,6 +411,7 @@ run_build_context() {
 @test "build_context: skips empty previous logs (container never crashed before)" {
   kubectl() {
     case "$*" in
+      "get deployments,services,cronjobs,jobs -A "*) ;;
       *"get pods"*)
         echo '{"items":[{
           "metadata":{"name":"new-pod"},
@@ -407,6 +442,7 @@ run_build_context() {
 @test "build_context: captures logs for all containers including init containers" {
   kubectl() {
     case "$*" in
+      "get deployments,services,cronjobs,jobs -A "*) ;;
       *"get pods"*)
         echo '{"items":[{
           "metadata":{"name":"multi-container-pod"},
@@ -451,6 +487,7 @@ run_build_context() {
   # Capture the kubectl invocation to verify --tail value
   kubectl() {
     case "$*" in
+      "get deployments,services,cronjobs,jobs -A "*) ;;
       *"get pods"*)
         echo '{"items":[{
           "metadata":{"name":"crash-pod"},
@@ -472,4 +509,17 @@ run_build_context() {
   assert_contains "$log_content" "tail-42-honored"
 
   unset POD_LOG_TAIL_LINES
+}
+
+@test "build_context: the scope-configurations namespace wins over container-orchestration" {
+  export CONTEXT=$(echo "$CONTEXT" | jq '.providers["scope-configurations"] = {cluster: {namespace: "from-scope-config"}}')
+  run_build_context
+  assert_equal "$NAMESPACE" "from-scope-config"
+}
+
+@test "build_context: honors NAMESPACE_OVERRIDE when no provider sets a namespace" {
+  export CONTEXT='{"providers": {}}'
+  export NAMESPACE_OVERRIDE="from-channel"
+  run_build_context
+  assert_equal "$NAMESPACE" "from-channel"
 }
