@@ -3,6 +3,7 @@
 set -euo pipefail
 
 source "$(dirname "${BASH_SOURCE[0]}")/../../utils/resolve_iam_role_name"
+source "$(dirname "${BASH_SOURCE[0]}")/pod_identity_association"
 
 IAM=${IAM-"{}"}
 
@@ -14,11 +15,26 @@ if [[ "$IAM_ENABLED" == "false" || "$IAM_ENABLED" == "null" ]]; then
 fi
 
 IAM_MODE=$(echo "$IAM" | jq -r 'if has("MODE") then .MODE else "irsa" end')
-if [[ "$IAM_MODE" != "irsa" && "$IAM_MODE" != "pod_identity" ]]; then
+if [[ "$IAM_MODE" != "irsa" && "$IAM_MODE" != "pod_identity" && "$IAM_MODE" != "gke" ]]; then
   log error "   ❌ Invalid IAM mode '$IAM_MODE'"
   log error ""
   log error "🔧 How to fix:"
-  log error "   • Set IAM.MODE to irsa or pod_identity, or remove it to use irsa"
+  log error "   • Set IAM.MODE to irsa, pod_identity or gke, or remove it to use irsa"
+  log error ""
+  exit 1
+fi
+
+if [[ "$IAM_MODE" == "gke" ]]; then
+  log debug "📋 IAM mode is gke, skipping role creation: grant roles to the service account through Workload Identity"
+  return
+fi
+
+ROLE_PATH=$(echo "$IAM" | jq -r 'if has("PATH") then .PATH else "/nullplatform/custom-scopes/" end')
+if [[ ${#ROLE_PATH} -gt 512 || ! "$ROLE_PATH" =~ ^/([A-Za-z0-9_+=,.@/-]+/)?$ ]]; then
+  log error "   ❌ Invalid IAM role path '$ROLE_PATH'"
+  log error ""
+  log error "🔧 How to fix:"
+  log error "   • Set IAM.PATH to a path that starts and ends with /, e.g. /nullplatform/apps/, or remove it to use /nullplatform/custom-scopes/"
   log error ""
   exit 1
 fi
@@ -26,7 +42,6 @@ fi
 NAMESPACE=$(echo "$CONTEXT" | jq -r .k8s_namespace)
 resolve_iam_role_name "$(echo "$IAM" | jq -r .PREFIX)" "$SCOPE_ID" "$NAMESPACE" || exit 1
 ROLE_NAME="$IAM_ROLE_NAME"
-ROLE_PATH="/nullplatform/custom-scopes/"
 
 if [[ "$IAM_MODE" == "irsa" ]]; then
   log debug "🔍 Getting EKS OIDC provider for cluster: $CLUSTER_NAME"
@@ -280,26 +295,5 @@ if [[ "$IAM_MODE" == "pod_identity" ]]; then
   ROLE_ARN=$(echo "$CREATE_ROLE_OUT" | jq -r '.Role.Arn')
   ASSOCIATION_TAGS=$(printf '%s\n' "${BASE_TAGS[@]}" | jq -cRn '[inputs | capture("^Key=(?<key>[^,]*),Value=(?<value>.*)$")] | from_entries')
 
-  log debug "📝 Creating pod identity association for service account: $NAMESPACE/$ROLE_NAME"
-  ASSOCIATION_OUT=$(aws eks create-pod-identity-association \
-    --cluster-name "$CLUSTER_NAME" \
-    --namespace "$NAMESPACE" \
-    --service-account "$ROLE_NAME" \
-    --role-arn "$ROLE_ARN" \
-    --tags "$ASSOCIATION_TAGS" 2>&1) || {
-    log error "   ❌ Failed to create pod identity association for '$NAMESPACE/$ROLE_NAME'${ASSOCIATION_OUT:+: $ASSOCIATION_OUT}"
-    log error ""
-    log error "💡 Possible causes:"
-    log error "   The association may already exist or the agent lacks eks:CreatePodIdentityAssociation or iam:PassRole"
-    log error ""
-    log error "🔧 How to fix:"
-    log error "   • Check existing associations: aws eks list-pod-identity-associations --cluster-name $CLUSTER_NAME --namespace $NAMESPACE"
-    log error "   • Verify the agent role can pass roles under $ROLE_PATH"
-    log error ""
-    exit 1
-  }
-  if [[ -n "$ASSOCIATION_OUT" ]]; then
-    echo "$ASSOCIATION_OUT"
-  fi
-  log info "   ✅ Pod identity association created successfully"
+  create_pod_identity_association "$NAMESPACE" "$ROLE_NAME" "$ROLE_ARN" "$ASSOCIATION_TAGS" "$ROLE_PATH" || exit 1
 fi

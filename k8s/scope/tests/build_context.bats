@@ -577,6 +577,24 @@ scope_runs_in() {
   assert_contains "$output" "k8s_namespace=old-namespace"
 }
 
+@test "build_context: a scope in the K8S_NAMESPACE namespace stays there when container-orchestration names another one" {
+  set_configured_namespace "ns-c"
+  export K8S_NAMESPACE="ns-b"
+  kubectl() {
+    case "$1 $2" in
+      "get deployments,services,cronjobs,jobs") printf '%s' "ns-b" ;;
+      "get namespace") printf '%s/' "$3" ;;  # created outside nullplatform, no label
+      *) return 0 ;;
+    esac
+  }
+  export -f kubectl
+
+  run bash -c 'source "$SCRIPT" && echo "k8s_namespace=$(echo "$CONTEXT" | jq -r .k8s_namespace)"'
+
+  [ "$status" -eq 0 ]
+  assert_contains "$output" "k8s_namespace=ns-b"
+}
+
 # =============================================================================
 # COMPONENT truncation
 # =============================================================================

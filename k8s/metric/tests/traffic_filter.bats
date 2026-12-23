@@ -22,6 +22,7 @@ STUB
   export PATH="$BATS_TEST_TMPDIR/bin:$PATH"
 
   export PROM_URL="http://prometheus"
+  export SERVICE_PATH="$PROJECT_ROOT/k8s" METRICS_SOURCE=prometheus
   export APPLICATION_ID="10"
   export SCOPE_ID="20"
   export TIME_RANGE="1h"

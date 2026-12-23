@@ -19,10 +19,10 @@ export SCOPE_ID=$(echo "$CONTEXT" | jq -r '.parameters.scope_id // .tags.scope_i
 export CONTEXT=$(echo "$CONTEXT" | jq --arg scope_id "$SCOPE_ID" '.parameters.scope_id = $scope_id')
 export NP_ACTION_CONTEXT=$(echo "$NP_ACTION_CONTEXT" | jq --arg scope_id "$SCOPE_ID" '.notification.parameters.scope_id = $scope_id')
 
-export DEPLOYMENT_ID=$(echo $CONTEXT | jq -r '.parameters.deployment_id // "null"')
-export SERVICE_ACTION=$(echo $CONTEXT | jq -r '.slug')
-export SERVICE_ACTION_TYPE=$(echo $CONTEXT | jq -r '.type')
-export NOTIFICATION_ACTION=$(echo $CONTEXT | jq -r '.action')
+export DEPLOYMENT_ID=$(echo "$CONTEXT" | jq -r '.parameters.deployment_id // "null"')
+export SERVICE_ACTION=$(echo "$CONTEXT" | jq -r '.slug')
+export SERVICE_ACTION_TYPE=$(echo "$CONTEXT" | jq -r '.type')
+export NOTIFICATION_ACTION=$(echo "$CONTEXT" | jq -r '.action')
 
 export WORKING_DIRECTORY="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
