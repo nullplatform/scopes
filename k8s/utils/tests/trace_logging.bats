@@ -484,3 +484,41 @@ secret/sec-1 created"
 	[ "$status" -eq 0 ]
 	! echo "$output" | grep -q "tracing SDK not bundled"
 }
+
+stable_output() {
+	echo "$output" | sed -E 's/"id":"[^"]*","time":"[^"]*"/"id":"ID","time":"TIME"/'
+}
+
+@test "events carry the scope's NRN from the context" {
+	export CONTEXT='{"scope": {"nrn": "organization=1:account=2:namespace=3:application=4:scope=5"}, "application": {"nrn": "organization=1:account=2:namespace=3:application=4"}}'
+	run_logged 'log error "❌ boom"'
+	unset CONTEXT
+	[ "$status" -eq 0 ]
+	assert_equal "$(stable_output)" '❌ boom
+{"id":"ID","time":"TIME","type":"node.run","nrn":"organization=1:account=2:namespace=3:application=4:scope=5","producer":"nullplatform-scopes@1","data":{"trace_id":"trace-9","run_id":"scope-provision-42~apply-manifests@0.0","key":"apply-manifests","attempt":0,"iteration":0,"status":"started","facets":{"tracing.error":{"message":"boom"}}}}'
+}
+
+@test "the deployment NRN wins over the scope's" {
+	export CONTEXT='{"deployment": {"nrn": "organization=1:account=2:deployment=6"}, "scope": {"nrn": "organization=1:account=2:scope=5"}}'
+	run_logged 'log error "❌ boom"'
+	unset CONTEXT
+	assert_equal "$(stable_output)" '❌ boom
+{"id":"ID","time":"TIME","type":"node.run","nrn":"organization=1:account=2:deployment=6","producer":"nullplatform-scopes@1","data":{"trace_id":"trace-9","run_id":"scope-provision-42~apply-manifests@0.0","key":"apply-manifests","attempt":0,"iteration":0,"status":"started","facets":{"tracing.error":{"message":"boom"}}}}'
+}
+
+@test "NP_TRACE_NRN wins over the context" {
+	export CONTEXT='{"scope": {"nrn": "organization=1:account=2:scope=5"}}'
+	export NP_TRACE_NRN="organization=1:account=9"
+	run_logged 'log error "❌ boom"'
+	unset CONTEXT NP_TRACE_NRN
+	assert_equal "$(stable_output)" '❌ boom
+{"id":"ID","time":"TIME","type":"node.run","nrn":"organization=1:account=9","producer":"nullplatform-scopes@1","data":{"trace_id":"trace-9","run_id":"scope-provision-42~apply-manifests@0.0","key":"apply-manifests","attempt":0,"iteration":0,"status":"started","facets":{"tracing.error":{"message":"boom"}}}}'
+}
+
+@test "without a context NRN the events carry none, as before" {
+	unset CONTEXT
+	run_logged 'log error "❌ boom"'
+	[ "$status" -eq 0 ]
+	assert_equal "$(stable_output)" '❌ boom
+{"id":"ID","time":"TIME","type":"node.run","producer":"nullplatform-scopes@1","data":{"trace_id":"trace-9","run_id":"scope-provision-42~apply-manifests@0.0","key":"apply-manifests","attempt":0,"iteration":0,"status":"started","facets":{"tracing.error":{"message":"boom"}}}}'
+}
