@@ -45,7 +45,7 @@ In addition to the permissions already required for capacity validation, the aut
 
 **Nullplatform API credentials.** The script calls `np provider list` and `np provider patch`, so the workflow environment must provide either `NP_TOKEN` or `NULLPLATFORM_API_KEY` with write access to the container-orchestration provider for the relevant NRN. Without these, the patch step fails with `❌ Failed to patch container-orchestration provider with new ALB`.
 
-**AWS IAM (agent role).**
+**AWS IAM (agent role; `k8s/specs/requirements/aws` grants it).**
 
 - `elasticloadbalancing:AddTags` — for the audit tags `wait_for_alb` applies once the ALB is active. Failure here is non-fatal (logged as a warning, the scope creation proceeds).
 
