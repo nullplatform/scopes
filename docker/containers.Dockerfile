@@ -29,7 +29,7 @@ RUN set -eux; \
     done; \
     go build -trimpath -ldflags "$ld" -o /out/kubectl ./cmd/kubectl
 
-FROM public.ecr.aws/nullplatform/scopes/worker-bridge:2.0.10
+FROM public.ecr.aws/nullplatform/scopes/worker-bridge:2.0.11
 
 # apk tooling the k8s steps call. bash, jq, np, base64, curl, ca-certs ship in
 # the base. aws-cli 2.x, gomplate and yq are packaged on alpine.

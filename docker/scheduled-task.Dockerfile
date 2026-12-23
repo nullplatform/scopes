@@ -24,7 +24,7 @@ RUN set -eux; \
     done; \
     go build -trimpath -ldflags "$ld" -o /out/kubectl ./cmd/kubectl
 
-FROM public.ecr.aws/nullplatform/scopes/worker-bridge:2.0.10
+FROM public.ecr.aws/nullplatform/scopes/worker-bridge:2.0.11
 
 # aws-cli: the k8s scope scripts this overlay runs on top of call `aws` (sts
 # assume-role first of all, then IAM and ECR); without it every action fails at
