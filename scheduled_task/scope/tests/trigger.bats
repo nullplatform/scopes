@@ -113,6 +113,26 @@ teardown() {
   assert_contains "$output" "kubectl create job --from=cronjob/my-cronjob my-cronjob-1700000000 -n old-namespace"
 }
 
+@test "trigger: a scope in the K8S_NAMESPACE namespace stays there when container-orchestration names another one" {
+  export CONTEXT=$(echo "$CONTEXT" | jq '.providers["container-orchestration"].cluster.namespace = "ns-c"')
+  export K8S_NAMESPACE="ns-b"
+  kubectl() {
+    case "$*" in
+      "get deployments,services,cronjobs,jobs -A -l scope_id=scope-123"*) printf 'ns-b' ;;
+      "get namespace ns-b "*) printf 'ns-b/' ;;  # created outside nullplatform, no label
+      "get cronjob -n ns-b -l scope_id=scope-123 -o jsonpath={.items[*].metadata.name}") echo "my-cronjob" ;;
+      "create job --from=cronjob/my-cronjob"*) echo "kubectl $*" ;;
+    esac
+    return 0
+  }
+  export -f kubectl
+
+  run bash "$BATS_TEST_DIRNAME/../trigger"
+
+  [ "$status" -eq 0 ]
+  assert_contains "$output" "kubectl create job --from=cronjob/my-cronjob my-cronjob-1700000000 -n ns-b"
+}
+
 # =============================================================================
 # Error: scope not deployed (no active deployment)
 # =============================================================================

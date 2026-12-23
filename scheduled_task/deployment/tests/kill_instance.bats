@@ -2,7 +2,7 @@
 # =============================================================================
 # Unit tests for scheduled_task deployment/kill_instance - job pod termination
 #
-# scheduled_task pods are owned by Job -> CronJob (job-<scope>-<deployment>),
+# scheduled_task pods are owned by Job -> CronJob (.names.cronjob; job-<scope>-<deployment> under `ids`),
 # unlike the base k8s scope where pods are owned by ReplicaSet -> Deployment.
 # =============================================================================
 

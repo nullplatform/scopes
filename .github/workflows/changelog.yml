@@ -1,0 +1,36 @@
+name: changelog
+
+on:
+  pull_request:
+    branches: [main, beta]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  changelog:
+    name: CHANGELOG updated
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require a CHANGELOG.md change
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          SKIP_CHANGELOG: ${{ contains(github.event.pull_request.labels.*.name, 'skip-changelog') }}
+        run: |
+          if [ "$SKIP_CHANGELOG" = "true" ]; then
+            echo "skip-changelog label set: CHANGELOG.md not required"
+            exit 0
+          fi
+
+          CHANGED_FILES=$(gh api --paginate "repos/$GH_REPO/pulls/$PR_NUMBER/files" --jq '.[].filename')
+          if grep -qxF CHANGELOG.md <<< "$CHANGED_FILES"; then
+            echo "CHANGELOG.md is updated"
+            exit 0
+          fi
+
+          echo "::error file=CHANGELOG.md::Add an entry to CHANGELOG.md describing this change for scope users, or label the pull request skip-changelog if users cannot notice it"
+          exit 1

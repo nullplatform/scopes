@@ -96,6 +96,7 @@ steps:
           title: Remove service account
         configuration:
           ACTION: delete
+          KEEP_SERVICE_ACCOUNT: "false"
           DRY_RUN: false
       - name: delete role
         type: script

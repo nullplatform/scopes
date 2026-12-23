@@ -7,30 +7,39 @@
 #
 # NP_SERVICE_PATH=k8s + NP_SCOPE_ENTRYPOINT=<repo>/entrypoint mirrors the classic
 # `.../scopes/entrypoint --service-path=k8s` the git-clone model used.
-FROM public.ecr.aws/nullplatform/scopes/worker-bridge:2.0.7
+
+# kubectl built from the release source with a newer golang.org/x/net. Drop this
+# stage and go back to the dl.k8s.io download once a release ships it.
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine AS kubectl
+ARG KUBECTL_VERSION=1.37.4
+ARG KUBECTL_COMMIT=f1f5c455cad34a306c94bf844cc68f5feb1ee861
+ARG XNET_VERSION=v0.64.0
+ARG TARGETARCH
+RUN apk add --no-cache git
+RUN set -eux; \
+    git -c advice.detachedHead=false clone --depth 1 --branch "v${KUBECTL_VERSION}" https://github.com/kubernetes/kubernetes.git /src; \
+    cd /src; \
+    test "$(git rev-parse HEAD)" = "${KUBECTL_COMMIT}"; \
+    export GOWORK=off GOFLAGS=-mod=mod CGO_ENABLED=0 GOOS=linux GOARCH="${TARGETARCH}"; \
+    go get "golang.org/x/net@${XNET_VERSION}"; \
+    ld="-s -w"; date="$(git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ)"; \
+    for p in k8s.io/component-base/version k8s.io/client-go/pkg/version; do \
+      ld="$ld -X $p.gitVersion=v${KUBECTL_VERSION} -X $p.gitCommit=${KUBECTL_COMMIT} -X $p.gitTreeState=clean -X $p.buildDate=${date}"; \
+      ld="$ld -X $p.gitMajor=${KUBECTL_VERSION%%.*} -X $p.gitMinor=$(echo "${KUBECTL_VERSION}" | cut -d. -f2)"; \
+    done; \
+    go build -trimpath -ldflags "$ld" -o /out/kubectl ./cmd/kubectl
+
+FROM public.ecr.aws/nullplatform/scopes/worker-bridge:2.0.10
 
 # apk tooling the k8s steps call. bash, jq, np, base64, curl, ca-certs ship in
 # the base. aws-cli 2.x, gomplate and yq are packaged on alpine.
-RUN apk add --no-cache aws-cli gomplate yq
+RUN apk add --no-cache aws-cli gomplate yq "sqlite-libs>=3.54.1-r1"
 
-# Pinned binaries not reliably packaged on alpine: OpenTofu, kubectl, helm.
-# NOTE: review/pin these versions to what the scopes actually target.
-ARG TARGETARCH
-ARG TOFU_VERSION=1.12.6
-ARG KUBECTL_VERSION=1.30.4
-ARG HELM_VERSION=3.22.0
-RUN set -eux; \
-    curl -fsSL "https://github.com/opentofu/opentofu/releases/download/v${TOFU_VERSION}/tofu_${TOFU_VERSION}_linux_${TARGETARCH}.tar.gz" \
-      | tar -xz -C /usr/local/bin tofu; \
-    curl -fsSL -o /usr/local/bin/kubectl "https://dl.k8s.io/release/v${KUBECTL_VERSION}/bin/linux/${TARGETARCH}/kubectl"; \
-    chmod +x /usr/local/bin/kubectl; \
-    curl -fsSL "https://get.helm.sh/helm-v${HELM_VERSION}-linux-${TARGETARCH}.tar.gz" | tar -xz -C /tmp; \
-    mv "/tmp/linux-${TARGETARCH}/helm" /usr/local/bin/helm; \
-    rm -rf "/tmp/linux-${TARGETARCH}"; \
-    tofu version && kubectl version --client && helm version --short
+COPY --from=kubectl /out/kubectl /usr/local/bin/kubectl
+RUN kubectl version --client
 
-# Bake the whole repo in; the overlays (containers-azure, -datadog, -aro) are
-# FROM this image and only flip NP_OVERRIDES_PATH — no re-copy needed.
+# Bake the whole repo in; every overlay (onprem, azure, azure-aro) is served
+# from this same image by pointing NP_OVERRIDES_PATH at its directory.
 COPY . /app/pkg
 ENV NP_PACKAGE_NAME=containers \
     NP_SERVICE_PATH=/app/pkg/k8s \
