@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.25.0] - 2026-12-23
+- k8s scopes run as a Kubernetes service account of their own when `IAM.ENABLED` is off: `<IAM.PREFIX>-<scope id>`, the name IAM gives it, or `nullplatform-scope-<scope id>` without a prefix, with no IAM role and no annotation. The scope's create builds it and its delete removes it. A scope created before gets it on its next deployment, and its pods move to it from the namespace's `default` service account. The agent needs to create, patch and delete `serviceaccounts` in the scopes' namespaces. With `IAM.ENABLED` on nothing changes
+- k8s scopes created before `IAM.ENABLED` was turned on get their IAM role and service account on their next deployment, and a failed role lookup says whether the agent lacks `iam:GetRole` or AWS could not be reached
+- k8s scopes with `IAM.MODE: pod_identity` recreate a missing pod identity association on their next deployment. The agent needs `eks:ListPodIdentityAssociations`
+
+## [1.24.0] - 2026-12-22
+- k8s scopes also read `traffic_proxy` (`nginx` or `istio`) from `traffic_manager.traffic_proxy` in the container-orchestration provider. `scope-configurations` takes precedence over it, and it takes precedence over the `TRAFFIC_PROXY` environment variable. Nothing changes while it is not set
+- Fix: a k8s deployment fails at once and names the cause when an ALB subnet runs out of IP addresses or an invalid ingress blocks its ALB group
+- k8s scope metrics pick their source from the organization's metrics provider: a Datadog provider (`credentials.api_key`) queries Datadog, a Prometheus one (`server.url`) queries Prometheus, from the same `scopes/containers` image. The `containers-datadog` image is no longer published: an agent that ran it pins `scopes/containers` with no `NP_OVERRIDES_PATH`. `datadog/` stays as a deprecated compatibility overlay that forces the Datadog source, so legacy channels passing `--overrides-path=.../datadog` keep working unchanged
+
 ## [1.23.1] - 2026-12-21
 - The containers and scheduled-task images run on worker-bridge 2.0.10 with sqlite-libs 3.54.1-r1, and kube-logger and kubectl 1.37.4 built with Go 1.26.12 and golang.org/x/net 0.64.0
 

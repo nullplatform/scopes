@@ -38,8 +38,8 @@ RUN apk add --no-cache aws-cli gomplate yq "sqlite-libs>=3.54.1-r1"
 COPY --from=kubectl /out/kubectl /usr/local/bin/kubectl
 RUN kubectl version --client
 
-# Bake the whole repo in; the overlays (containers-azure, -datadog, -aro) are
-# FROM this image and only flip NP_OVERRIDES_PATH — no re-copy needed.
+# Bake the whole repo in; every overlay (onprem, azure, azure-aro) is served
+# from this same image by pointing NP_OVERRIDES_PATH at its directory.
 COPY . /app/pkg
 ENV NP_PACKAGE_NAME=containers \
     NP_SERVICE_PATH=/app/pkg/k8s \

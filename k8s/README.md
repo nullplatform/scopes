@@ -133,7 +133,7 @@ the main gateway only. The agent needs `get` on `gateways` in every namespace co
 | **DEPLOY_STRATEGY** | Deployment strategy (rolling or blue-green) | `deployment.deployment_strategy` |
 | **DEPLOYMENT_MAX_WAIT_IN_SECONDS** | Maximum wait time for deployments (seconds) | `deployment.deployment_max_wait_seconds` |
 | **PRESTOP_SLEEP_MODE** | preStop wait before SIGTERM: `exec` (default, `/bin/sleep` in the image) or `native` (kubelet sleep action, works on images without `/bin/sleep`; every node must run Kubernetes >= 1.30) | `deployment.prestop_sleep_mode` |
-| **TRAFFIC_PROXY** | What carries a scope's HTTP traffic and metrics: `nginx` (default, traffic-manager sidecar in every pod) or `istio` (no sidecar; the Istio gateway access log feeds the logs-controller, which needs `ISTIO_ACCESS_LOGS_ENABLED`). Additional ports run without their sidecars and only the main port gates readiness. Not supported with `GATEWAY_TYPE=aro_cluster` | `deployment.traffic_proxy` |
+| **TRAFFIC_PROXY** | What carries a scope's HTTP traffic and metrics: `nginx` (default, traffic-manager sidecar in every pod) or `istio` (no sidecar; the Istio gateway access log feeds the logs-controller, which needs `ISTIO_ACCESS_LOGS_ENABLED`). Additional ports run without their sidecars and only the main port gates readiness. Not supported with `GATEWAY_TYPE=aro_cluster`. Also read from `traffic_manager.traffic_proxy` in the container-orchestration provider | `deployment.traffic_proxy` |
 | **KUBECTL_DELETE_TIMEOUT_SECONDS** | Maximum time a `kubectl delete` waits for the objects to be gone, finalizers included (seconds, default `300`). When it runs out, the deletion is logged as failed instead of hanging the workflow | - |
 
 #### Traffic Manager
@@ -179,6 +179,8 @@ Configuration for pulling images from private container registries.
 #### IAM
 
 AWS IAM configuration for Kubernetes service accounts.
+
+Every scope runs its pods as a Kubernetes service account of its own. With `IAM_ENABLED` off it is named as IAM would name it, `<IAM_PREFIX>-<scope id>` (`nullplatform-scope-<scope id>` without a prefix), in the scope's namespace, with no annotation and no cloud identity: the scope's create builds it and the scope's delete removes it, with no AWS calls. A scope created before it had one gets it on its next deployment, which applies it before the pods, so the pods move from the namespace's `default` service account to it. The agent needs to create, patch and delete `serviceaccounts` in the scopes' namespaces: without that, the scope's create or deployment fails. Turning `IAM_ENABLED` on keeps the service account's name as long as the prefix does not change; a scope whose service account was named with another prefix keeps the old one, which has to be deleted by hand.
 
 | Variable | Description | Scope Configuration Property |
 |----------|-------------|------------------------------|
