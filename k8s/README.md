@@ -180,6 +180,8 @@ Configuration for pulling images from private container registries.
 
 AWS IAM configuration for Kubernetes service accounts.
 
+Every scope runs its pods as a Kubernetes service account of its own. With `IAM_ENABLED` off it is named as IAM would name it, `<IAM_PREFIX>-<scope id>` (`nullplatform-scope-<scope id>` without a prefix), in the scope's namespace, with no annotation and no cloud identity: the scope's create builds it and the scope's delete removes it, with no AWS calls. A scope created before it had one gets it on its next deployment, which applies it before the pods, so the pods move from the namespace's `default` service account to it. The agent needs to create, patch and delete `serviceaccounts` in the scopes' namespaces: without that, the scope's create or deployment fails. Turning `IAM_ENABLED` on keeps the service account's name as long as the prefix does not change; a scope whose service account was named with another prefix keeps the old one, which has to be deleted by hand.
+
 | Variable | Description | Scope Configuration Property |
 |----------|-------------|------------------------------|
 | **IAM_ENABLED** | Whether IAM integration is enabled | `security.iam_enabled` |

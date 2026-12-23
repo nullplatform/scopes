@@ -77,8 +77,26 @@ resolve_iam_role_name() {
     return
   fi
 
+  # Without IAM a scope still runs as a service account of its own, with no
+  # cloud identity, named as IAM would name it so turning IAM on keeps it:
+  # <IAM.PREFIX>-<scope id>, or nullplatform-scope-<scope id> without a prefix.
+  if [ "$mode" = "none" ] && [[ -z "$prefix" || "$prefix" == "null" ]]; then
+    prefix="nullplatform-scope"
+  fi
+
   if [[ "$prefix" != *"{"* ]]; then
     IAM_ROLE_NAME="$prefix-$scope_id"
+    return 0
+  fi
+
+  if [ "$mode" = "none" ]; then
+    if ! name=$(np_name_render "$((IAM_ROLE_NAME_BUDGET - ${#scope_id} - 1))" "$prefix"); then
+      log error "❌ Could not render the service account name from prefix '$prefix'"
+      log error "🔧 How to fix:"
+      log error "   • Fix IAM.PREFIX; see k8s/docs/resource-naming.md"
+      return 1
+    fi
+    IAM_ROLE_NAME="$name-$scope_id"
     return 0
   fi
 

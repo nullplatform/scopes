@@ -3,6 +3,7 @@
 set -euo pipefail
 
 source "$(dirname "${BASH_SOURCE[0]}")/../../utils/resolve_iam_role_name"
+source "$(dirname "${BASH_SOURCE[0]}")/pod_identity_association"
 
 IAM=${IAM-"{}"}
 
@@ -294,26 +295,5 @@ if [[ "$IAM_MODE" == "pod_identity" ]]; then
   ROLE_ARN=$(echo "$CREATE_ROLE_OUT" | jq -r '.Role.Arn')
   ASSOCIATION_TAGS=$(printf '%s\n' "${BASE_TAGS[@]}" | jq -cRn '[inputs | capture("^Key=(?<key>[^,]*),Value=(?<value>.*)$")] | from_entries')
 
-  log debug "📝 Creating pod identity association for service account: $NAMESPACE/$ROLE_NAME"
-  ASSOCIATION_OUT=$(aws eks create-pod-identity-association \
-    --cluster-name "$CLUSTER_NAME" \
-    --namespace "$NAMESPACE" \
-    --service-account "$ROLE_NAME" \
-    --role-arn "$ROLE_ARN" \
-    --tags "$ASSOCIATION_TAGS" 2>&1) || {
-    log error "   ❌ Failed to create pod identity association for '$NAMESPACE/$ROLE_NAME'${ASSOCIATION_OUT:+: $ASSOCIATION_OUT}"
-    log error ""
-    log error "💡 Possible causes:"
-    log error "   The association may already exist or the agent lacks eks:CreatePodIdentityAssociation or iam:PassRole"
-    log error ""
-    log error "🔧 How to fix:"
-    log error "   • Check existing associations: aws eks list-pod-identity-associations --cluster-name $CLUSTER_NAME --namespace $NAMESPACE"
-    log error "   • Verify the agent role can pass roles under $ROLE_PATH"
-    log error ""
-    exit 1
-  }
-  if [[ -n "$ASSOCIATION_OUT" ]]; then
-    echo "$ASSOCIATION_OUT"
-  fi
-  log info "   ✅ Pod identity association created successfully"
+  create_pod_identity_association "$NAMESPACE" "$ROLE_NAME" "$ROLE_ARN" "$ASSOCIATION_TAGS" "$ROLE_PATH" || exit 1
 fi

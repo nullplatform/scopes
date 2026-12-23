@@ -188,26 +188,35 @@ teardown() {
 # =============================================================================
 # Service Account Name Generation Tests
 # =============================================================================
-@test "service account: generates name when IAM enabled, empty when disabled" {
-  SCOPE_ID="scope-123"
+@test "service account: IAM enabled names it after the prefix and the scope id" {
+  setup_full_build_context
+  export IAM='{"ENABLED":"true","PREFIX":"np-role"}'
 
-  # IAM enabled
-  IAM='{"ENABLED":"true","PREFIX":"np-role"}'
-  IAM_ENABLED=$(echo "$IAM" | jq -r .ENABLED)
-  SERVICE_ACCOUNT_NAME=""
-  if [[ "$IAM_ENABLED" == "true" ]]; then
-    SERVICE_ACCOUNT_NAME=$(echo "$IAM" | jq -r .PREFIX)-"$SCOPE_ID"
-  fi
-  assert_equal "$SERVICE_ACCOUNT_NAME" "np-role-scope-123"
+  source "$SCRIPT"
 
-  # IAM disabled
-  IAM='{"ENABLED":"false","PREFIX":"np-role"}'
-  IAM_ENABLED=$(echo "$IAM" | jq -r .ENABLED)
-  SERVICE_ACCOUNT_NAME=""
-  if [[ "$IAM_ENABLED" == "true" ]]; then
-    SERVICE_ACCOUNT_NAME=$(echo "$IAM" | jq -r .PREFIX)-"$SCOPE_ID"
-  fi
-  assert_empty "$SERVICE_ACCOUNT_NAME"
+  assert_equal "$(echo "$CONTEXT" | jq -r '.service_account_name')" "np-role-$SCOPE_ID"
+}
+
+@test "service account: IAM disabled runs the pods under <IAM.PREFIX>-<scope id>" {
+  setup_full_build_context
+  export IAM='{"ENABLED":"false","PREFIX":"np-role","MODE":"gke"}'
+  export AWS_LOG="$NP_OUTPUT_DIR/aws.log"
+  aws() { echo "$*" >> "$AWS_LOG"; return 1; }
+  export -f aws
+
+  source "$SCRIPT"
+
+  assert_equal "$(echo "$CONTEXT" | jq -r '.service_account_name')" "np-role-$SCOPE_ID"
+  assert_empty "$(cat "$AWS_LOG" 2>/dev/null)"
+}
+
+@test "service account: IAM not set runs the pods under nullplatform-scope-<scope id>" {
+  setup_full_build_context
+  unset IAM
+
+  source "$SCRIPT"
+
+  assert_equal "$(echo "$CONTEXT" | jq -r '.service_account_name')" "nullplatform-scope-$SCOPE_ID"
 }
 
 # =============================================================================

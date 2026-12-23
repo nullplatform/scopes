@@ -44,6 +44,11 @@ setup() {
     return 0
   }
   export -f rm
+
+  export TRACE_LOG="$OUTPUT_DIR/trace.log"
+  np_scope_step_begin() { echo "begin $*" >> "$TRACE_LOG"; }
+  np_scope_step_end() { echo "end $*" >> "$TRACE_LOG"; }
+  export -f np_scope_step_begin np_scope_step_end
 }
 
 teardown() {
@@ -52,39 +57,81 @@ teardown() {
 }
 
 # =============================================================================
-# Test: IAM disabled (ENABLED=false) skips service account setup
+# Test: IAM disabled builds the scope's own service account, without a role
 # =============================================================================
-@test "build_service_account: IAM disabled (ENABLED=false) skips with message" {
+@test "build_service_account: IAM disabled (ENABLED=false) builds nullplatform-scope-<scope id> without a role" {
   export IAM='{"ENABLED":"false"}'
+  aws() { echo "aws must not be called" >&2; return 1; }
+  export -f aws
+  gomplate() {
+    local ctx out
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        -c) ctx="${2#.=}"; shift 2 ;;
+        --out) out="$2"; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    cp "$ctx" "$out"
+  }
+  export -f gomplate
 
   run bash -c 'source "$SCRIPT"'
 
   assert_equal "$status" "0"
-  assert_contains "$output" "📋 IAM is not enabled, skipping service account setup"
+  assert_contains "$output" "📋 IAM is not enabled, building service account 'nullplatform-scope-test-scope-123' without an IAM role"
+  assert_contains "$output" "✅ Service account template built successfully"
+  local file="$OUTPUT_DIR/service_account-test-scope-123.yaml"
+  assert_equal "$(jq -r .service_account_name "$file")" "nullplatform-scope-test-scope-123"
+  assert_equal "$(jq -r .iam_mode "$file")" "none"
+  assert_equal "$(jq -r .role_arn "$file")" ""
 }
 
-# =============================================================================
-# Test: IAM disabled (ENABLED=null) skips service account setup
-# =============================================================================
-@test "build_service_account: IAM disabled (ENABLED=null) skips with message" {
+@test "build_service_account: IAM disabled (ENABLED=null) builds the service account without a role" {
   export IAM='{"ENABLED":null}'
+  aws() { echo "aws must not be called" >&2; return 1; }
+  export -f aws
 
   run bash -c 'source "$SCRIPT"'
 
   assert_equal "$status" "0"
-  assert_contains "$output" "📋 IAM is not enabled, skipping service account setup"
+  assert_contains "$output" "📋 IAM is not enabled, building service account 'nullplatform-scope-test-scope-123' without an IAM role"
 }
 
-# =============================================================================
-# Test: IAM not set defaults to empty JSON and skips
-# =============================================================================
-@test "build_service_account: IAM not set defaults to empty JSON and skips" {
+@test "build_service_account: IAM not set builds the service account without a role" {
   unset IAM
+  aws() { echo "aws must not be called" >&2; return 1; }
+  export -f aws
 
   run bash -c 'source "$SCRIPT"'
 
   assert_equal "$status" "0"
-  assert_contains "$output" "📋 IAM is not enabled, skipping service account setup"
+  assert_contains "$output" "📋 IAM is not enabled, building service account 'nullplatform-scope-test-scope-123' without an IAM role"
+}
+
+@test "build_service_account: IAM disabled names the service account with IAM.PREFIX and ignores IAM.MODE" {
+  export IAM='{"ENABLED":false,"PREFIX":"other","MODE":"gke"}'
+  aws() { echo "aws must not be called" >&2; return 1; }
+  kubectl() { echo "kubectl must not be called" >&2; return 1; }
+  export -f aws kubectl
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "📋 IAM is not enabled, building service account 'other-test-scope-123' without an IAM role"
+}
+
+@test "build_service_account: IAM disabled on delete builds the manifest of the scope's service account" {
+  export IAM='{"ENABLED":false}'
+  export ACTION=delete
+  aws() { echo "aws must not be called" >&2; return 1; }
+  export -f aws
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "building service account 'nullplatform-scope-test-scope-123' without an IAM role"
+  assert_contains "$output" "✅ Service account template built successfully"
 }
 
 # =============================================================================
@@ -101,16 +148,15 @@ teardown() {
   assert_contains "$output" "✅ Service account template built successfully"
 }
 
-# =============================================================================
-# Test: Error - aws iam get-role fails (non-delete action)
-# =============================================================================
-@test "build_service_account: aws iam get-role failure shows error with hints" {
+@test "build_service_account: get-role AccessDenied reports missing permissions and creates nothing" {
   export IAM='{"ENABLED":"true","PREFIX":"test-prefix"}'
+  export AWS_LOG="$OUTPUT_DIR/aws.log"
 
   aws() {
+    echo "$*" >> "$AWS_LOG"
     case "$*" in
       *"iam get-role"*)
-        echo "An error occurred (AccessDenied) when calling the GetRole operation" >&2
+        echo "An error occurred (AccessDenied) when calling the GetRole operation: User is not authorized to perform: iam:GetRole" >&2
         return 1
         ;;
     esac
@@ -121,18 +167,43 @@ teardown() {
 
   assert_equal "$status" "1"
   assert_contains "$output" "🔍 Looking for IAM role: test-prefix-test-scope-123"
-  assert_contains "$output" "❌ Failed to find IAM role 'test-prefix-test-scope-123'"
+  assert_contains "$output" "❌ Failed to find IAM role 'test-prefix-test-scope-123': An error occurred (AccessDenied) when calling the GetRole operation: User is not authorized to perform: iam:GetRole"
   assert_contains "$output" "💡 Possible causes:"
-  assert_contains "$output" "The IAM role may not exist or the agent lacks IAM permissions"
+  assert_contains "$output" "The agent is not allowed to read the IAM role"
   assert_contains "$output" "🔧 How to fix:"
-  assert_contains "$output" "• Verify the role exists: aws iam get-role --role-name test-prefix-test-scope-123"
-  assert_contains "$output" "• Check IAM permissions for the agent role"
+  assert_contains "$output" "• Grant the agent role iam:GetRole on test-prefix-test-scope-123"
+  [[ "$output" != *"does not exist, creating it"* ]] || false
+  [[ "$(cat "$AWS_LOG")" != *"create-role"* ]] || false
+}
+
+@test "build_service_account: get-role failure other than missing role or permissions points to credentials" {
+  export IAM='{"ENABLED":"true","PREFIX":"test-prefix"}'
+
+  aws() {
+    case "$*" in
+      *"iam get-role"*)
+        echo "An error occurred (ExpiredToken) when calling the GetRole operation: The security token included in the request is expired" >&2
+        return 254
+        ;;
+    esac
+  }
+  export -f aws
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "1"
+  assert_contains "$output" "❌ Failed to find IAM role 'test-prefix-test-scope-123': An error occurred (ExpiredToken) when calling the GetRole operation: The security token included in the request is expired"
+  assert_contains "$output" "💡 Possible causes:"
+  assert_contains "$output" "AWS credentials may not be configured or have expired, or IAM could not be reached"
+  assert_contains "$output" "🔧 How to fix:"
+  assert_contains "$output" "• Check AWS credentials: aws sts get-caller-identity"
+  assert_contains "$output" "• Verify the role can be read: aws iam get-role --role-name test-prefix-test-scope-123"
 }
 
 # =============================================================================
 # Test: Delete action with NoSuchEntity skips service account deletion
 # =============================================================================
-@test "build_service_account: delete action with NoSuchEntity skips deletion" {
+@test "build_service_account: delete action with NoSuchEntity still builds the manifest to delete the service account" {
   export IAM='{"ENABLED":"true","PREFIX":"test-prefix"}'
   export ACTION="delete"
 
@@ -149,33 +220,111 @@ teardown() {
   run bash -c 'source "$SCRIPT"'
 
   assert_equal "$status" "0"
-  assert_contains "$output" "📋 IAM role 'test-prefix-test-scope-123' does not exist, skipping service account deletion"
+  assert_contains "$output" "📋 IAM role 'test-prefix-test-scope-123' does not exist, deleting only the service account"
+  assert_contains "$output" "✅ Service account template built successfully"
 }
 
-# =============================================================================
-# Test: Non-delete action with NoSuchEntity fails
-# =============================================================================
-@test "build_service_account: non-delete action with NoSuchEntity fails with error" {
-  export IAM='{"ENABLED":"true","PREFIX":"test-prefix"}'
-  unset ACTION
+_mock_aws_role_created_on_demand() {
+  export CLUSTER_NAME="test-cluster"
+  export AWS_LOG="$OUTPUT_DIR/aws.log"
+  export ROLE_CREATED="$OUTPUT_DIR/role-created"
+  export CONTEXT='{
+    "k8s_namespace": "test-ns",
+    "application": {"id": "app-1", "slug": "test-app"},
+    "scope": {"id": "test-scope-123", "slug": "test-scope", "dimensions": null},
+    "account": {"id": "acc-1", "slug": "test-account", "organization_id": "org-1"},
+    "namespace": {"id": "ns-1", "slug": "test-namespace"}
+  }'
 
   aws() {
+    echo "$*" >> "$AWS_LOG"
     case "$*" in
       *"iam get-role"*)
-        echo "An error occurred (NoSuchEntity) when calling the GetRole operation: Role with name test-prefix-test-scope-123 cannot be found." >&2
-        return 1
+        if [ -f "$ROLE_CREATED" ]; then
+          echo "arn:aws:iam::123456789012:role/nullplatform/custom-scopes/test-prefix-test-scope-123"
+          return 0
+        fi
+        echo "An error occurred (NoSuchEntity) when calling the GetRole operation: The role with name test-prefix-test-scope-123 cannot be found." >&2
+        return 254
+        ;;
+      *"eks describe-cluster"*) echo "https://oidc.eks.us-east-1.amazonaws.com/id/ABCDEF1234567890" ;;
+      *"sts get-caller-identity"*) echo "123456789012" ;;
+      *"iam create-role"*)
+        : > "$ROLE_CREATED"
+        echo '{"Role": {"Arn": "arn:aws:iam::123456789012:role/nullplatform/custom-scopes/test-prefix-test-scope-123"}}'
         ;;
     esac
   }
   export -f aws
 
+  gomplate() {
+    local ctx out
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        -c) ctx="${2#.=}"; shift 2 ;;
+        --out) out="$2"; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    cp "$ctx" "$out"
+  }
+  export -f gomplate
+}
+
+@test "build_service_account: a missing IAM role is created and its ARN annotates the service account" {
+  export IAM='{"ENABLED":"true","PREFIX":"test-prefix"}'
+  export ACTION="create"
+  _mock_aws_role_created_on_demand
+
   run bash -c 'source "$SCRIPT"'
 
+  assert_equal "$status" "0"
+  assert_contains "$output" "🔍 Looking for IAM role: test-prefix-test-scope-123"
+  assert_contains "$output" "📝 IAM role 'test-prefix-test-scope-123' does not exist, creating it"
+  assert_contains "$output" "📝 Creating IAM role: test-prefix-test-scope-123"
+  assert_contains "$output" "✅ IAM role created successfully"
+  assert_contains "$output" "📝 Building service account template: /templates/service_account.yaml"
+  assert_contains "$output" "✅ Service account template built successfully"
+  assert_command_order "$AWS_LOG" "iam get-role --role-name test-prefix-test-scope-123" "iam create-role --role-name test-prefix-test-scope-123"
+  [[ "$(tail -n 1 "$AWS_LOG")" == "iam get-role --role-name test-prefix-test-scope-123"* ]] || false
+  local file="$OUTPUT_DIR/service_account-test-scope-123.yaml"
+  assert_equal "$(jq -r .role_arn "$file")" "arn:aws:iam::123456789012:role/nullplatform/custom-scopes/test-prefix-test-scope-123"
+  assert_equal "$(jq -r .service_account_name "$file")" "test-prefix-test-scope-123"
+  assert_equal "$(cat "$TRACE_LOG")" "begin create-iam-role --title Create IAM role 'test-prefix-test-scope-123'
+end 0"
+}
+
+@test "build_service_account: a missing IAM role that cannot be created stops the build" {
+  export IAM='{"ENABLED":"true","PREFIX":"test-prefix"}'
+  export ACTION="create"
+  _mock_aws_role_created_on_demand
+  aws() {
+    echo "$*" >> "$AWS_LOG"
+    case "$*" in
+      *"iam get-role"*)
+        echo "An error occurred (NoSuchEntity) when calling the GetRole operation: The role with name test-prefix-test-scope-123 cannot be found." >&2
+        return 254
+        ;;
+      *"eks describe-cluster"*) echo "https://oidc.eks.us-east-1.amazonaws.com/id/ABCDEF1234567890" ;;
+      *"sts get-caller-identity"*) echo "123456789012" ;;
+      *"iam create-role"*)
+        echo "An error occurred (AccessDenied) when calling the CreateRole operation" >&2
+        return 254
+        ;;
+    esac
+  }
+  export -f aws
+
+  run bash -c 'source "$SCRIPT"; echo NEXT_STEP_RAN'
+
   assert_equal "$status" "1"
-  assert_contains "$output" "❌ Failed to find IAM role 'test-prefix-test-scope-123'"
-  assert_contains "$output" "💡 Possible causes:"
-  assert_contains "$output" "The IAM role may not exist or the agent lacks IAM permissions"
-  assert_contains "$output" "🔧 How to fix:"
+  assert_contains "$output" "📝 IAM role 'test-prefix-test-scope-123' does not exist, creating it"
+  assert_contains "$output" "❌ Failed to create IAM role 'test-prefix-test-scope-123': An error occurred (AccessDenied) when calling the CreateRole operation"
+  [[ "$output" != *"Service account template built successfully"* ]] || false
+  [[ "$output" != *NEXT_STEP_RAN* ]] || false
+  [ ! -f "$OUTPUT_DIR/service_account-test-scope-123.yaml" ]
+  assert_equal "$(cat "$TRACE_LOG")" "begin create-iam-role --title Create IAM role 'test-prefix-test-scope-123'
+end 1"
 }
 
 # =============================================================================
@@ -262,9 +411,131 @@ render_real_template() {
   assert_equal "$(yq -r '.metadata.name' "$rendered")" "test-prefix-test-scope-123"
 }
 
+_mock_aws_pod_identity() {
+  export CLUSTER_NAME="test-cluster"
+  export AWS_LOG="$OUTPUT_DIR/aws.log"
+  export ASSOCIATION_ID="${1-}"
+  if [ "$(echo "$CONTEXT" | jq -r '.k8s_namespace // ""')" = "" ]; then
+    export CONTEXT='{"k8s_namespace":"test-ns","scope":{"id":"123"}}'
+  fi
+  aws() {
+    echo "$*" >> "$AWS_LOG"
+    case "$*" in
+      *"iam get-role"*"Role.Tags"*)
+        echo '[{"Key":"scope_id","Value":"123"},{"Key":"nullplatform","Value":"true"}]'
+        ;;
+      *"iam get-role"*)
+        echo "arn:aws:iam::000000000000:role/nullplatform/custom-scopes/test-prefix-test-scope-123"
+        ;;
+      *"eks list-pod-identity-associations"*)
+        if [ -n "$ASSOCIATION_ID" ]; then echo "$ASSOCIATION_ID"; else echo "None"; fi
+        ;;
+      *"eks create-pod-identity-association"*)
+        echo '{"association":{"associationId":"a-new"}}'
+        ;;
+    esac
+  }
+  export -f aws
+}
+
+@test "build_service_account: pod_identity keeps an existing pod identity association" {
+  export IAM='{"ENABLED":"true","PREFIX":"test-prefix","MODE":"pod_identity"}'
+  _mock_aws_pod_identity "a-123"
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "🔍 Looking for the pod identity association of service account: test-ns/test-prefix-test-scope-123"
+  assert_contains "$output" "📋 Pod identity association a-123 exists for service account 'test-ns/test-prefix-test-scope-123'"
+  assert_contains "$(cat "$AWS_LOG")" "eks list-pod-identity-associations --cluster-name test-cluster --namespace test-ns --service-account test-prefix-test-scope-123"
+  [[ "$(cat "$AWS_LOG")" != *"create-pod-identity-association"* ]] || false
+  [ ! -f "$TRACE_LOG" ]
+}
+
+@test "build_service_account: pod_identity creates the missing association of an existing role with the role's tags" {
+  export IAM='{"ENABLED":"true","PREFIX":"test-prefix","MODE":"pod_identity"}'
+  _mock_aws_pod_identity ""
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "📝 Pod identity association for 'test-ns/test-prefix-test-scope-123' does not exist, creating it"
+  assert_contains "$output" "📝 Creating pod identity association for service account: test-ns/test-prefix-test-scope-123"
+  assert_contains "$output" "✅ Pod identity association created successfully"
+  assert_contains "$output" "✅ Service account template built successfully"
+  association_call="$(grep "eks create-pod-identity-association" "$AWS_LOG")"
+  assert_contains "$association_call" "--cluster-name test-cluster --namespace test-ns --service-account test-prefix-test-scope-123"
+  assert_contains "$association_call" "--role-arn arn:aws:iam::000000000000:role/nullplatform/custom-scopes/test-prefix-test-scope-123"
+  assert_contains "$association_call" '--tags {"scope_id":"123","nullplatform":"true"}'
+  assert_equal "$(cat "$TRACE_LOG")" "begin create-pod-identity-association --title Create pod identity association for 'test-prefix-test-scope-123'
+end 0"
+}
+
+@test "build_service_account: pod_identity fails when the missing association cannot be created" {
+  export IAM='{"ENABLED":"true","PREFIX":"test-prefix","MODE":"pod_identity"}'
+  _mock_aws_pod_identity ""
+  aws() {
+    echo "$*" >> "$AWS_LOG"
+    case "$*" in
+      *"iam get-role"*"Role.Tags"*) echo '[]' ;;
+      *"iam get-role"*) echo "arn:aws:iam::000000000000:role/nullplatform/custom-scopes/test-prefix-test-scope-123" ;;
+      *"eks list-pod-identity-associations"*) echo "None" ;;
+      *"eks create-pod-identity-association"*)
+        echo "An error occurred (AccessDeniedException) when calling the CreatePodIdentityAssociation operation" >&2
+        return 254
+        ;;
+    esac
+  }
+  export -f aws
+
+  run bash -c 'source "$SCRIPT"; echo NEXT_STEP_RAN'
+
+  assert_equal "$status" "1"
+  assert_contains "$output" "❌ Failed to create pod identity association for 'test-ns/test-prefix-test-scope-123': An error occurred (AccessDeniedException) when calling the CreatePodIdentityAssociation operation"
+  assert_contains "$output" "The association may already exist or the agent lacks eks:CreatePodIdentityAssociation or iam:PassRole"
+  assert_contains "$output" "• Check existing associations: aws eks list-pod-identity-associations --cluster-name test-cluster --namespace test-ns"
+  assert_contains "$output" "• Verify the agent role can pass roles under /nullplatform/custom-scopes/"
+  [[ "$output" != *NEXT_STEP_RAN* ]] || false
+  assert_equal "$(tail -n 1 "$TRACE_LOG")" "end 1"
+}
+
+@test "build_service_account: pod_identity fails when the association cannot be looked up" {
+  export IAM='{"ENABLED":"true","PREFIX":"test-prefix","MODE":"pod_identity"}'
+  _mock_aws_pod_identity ""
+  aws() {
+    case "$*" in
+      *"iam get-role"*) echo "arn:aws:iam::000000000000:role/nullplatform/custom-scopes/test-prefix-test-scope-123" ;;
+      *"eks list-pod-identity-associations"*)
+        echo "An error occurred (AccessDeniedException) when calling the ListPodIdentityAssociations operation" >&2
+        return 254
+        ;;
+    esac
+  }
+  export -f aws
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "1"
+  assert_contains "$output" "❌ Failed to look up the pod identity association of 'test-ns/test-prefix-test-scope-123': An error occurred (AccessDeniedException) when calling the ListPodIdentityAssociations operation"
+  assert_contains "$output" "🔧 How to fix:"
+  assert_contains "$output" "• Grant the agent role eks:ListPodIdentityAssociations on cluster test-cluster"
+}
+
+@test "build_service_account: pod_identity on delete does not look up the association" {
+  export IAM='{"ENABLED":"true","PREFIX":"test-prefix","MODE":"pod_identity"}'
+  export ACTION="delete"
+  _mock_aws_pod_identity ""
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "0"
+  [[ "$(cat "$AWS_LOG")" != *"pod-identity-association"* ]] || false
+}
+
 @test "build_service_account: pod_identity leaves the service account without the IRSA annotation" {
   export IAM='{"ENABLED":"true","PREFIX":"test-prefix","MODE":"pod_identity"}'
   render_real_template
+  _mock_aws_pod_identity "a-123"
 
   run bash -c 'source "$SCRIPT"'
 
