@@ -3,19 +3,23 @@
 # Resolves the ALB name to use for the scope's ingress.
 #
 # Resolution priority (when DNS_TYPE is route53):
-#   1. Route53 — if a DNS record already exists for the scope domain,
-#      use the ALB it points to (ensures DNS/ingress consistency). Both
-#      hosted zones are searched, the one matching the visibility first.
-#   2. Load balancing — when additional balancers are configured, pick
-#      the ALB with the fewest HTTPS listener rules
-#   3. Provider config — base ALB from scope-configurations or
+#   1. Route53 (unless ALB_ROUTE53_LOOKUP_ENABLED is false) — if a DNS
+#      record already exists for the scope domain, use the ALB it points
+#      to, since that is where traffic goes. Both hosted zones are
+#      searched, the one matching the visibility first.
+#   2. Existing ingress — the ALB the scope's ingresses already run on
+#   3. Load balancing — pick the ALB with the fewest HTTPS listener rules
+#      among base + additional balancers, and autocreate one when all are
+#      over capacity
+#   4. Provider config — base ALB from scope-configurations or
 #      container-orchestration provider
 #
-# For non-route53 DNS types, only priority 3 (provider config) is used.
+# For non-route53 DNS types, only priority 4 (provider config) is used.
 #
 # Inputs (env vars):
 #   DNS_TYPE            - DNS provider type (route53, azure, external_dns)
 #   INGRESS_VISIBILITY  - "internet-facing" or "internal"
+#   K8S_NAMESPACE       - Namespace holding the scope's ingresses
 #   CONTEXT             - JSON with provider configuration
 #   REGION              - AWS region (for elbv2 API calls)
 #
@@ -23,6 +27,35 @@
 #   ALB_NAME            - The resolved ALB name to use
 
 _RESOLVE_BALANCER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# Usage: alb_is_provisioning <alb_name>
+# True when an autocreate dummy ingress for the ALB exists in any namespace and
+# is younger than the autocreate timeout (plus a margin): the Load Balancer
+# Controller is still creating the ALB. An older one means the ALB never came up.
+# Assumes true when the ingresses cannot be read.
+alb_is_provisioning() {
+  local alb_name="$1" ingresses timeout fresh
+  if ! ingresses=$(kubectl get ingress -A -l "nullplatform-autocreate=true,alb_name=$alb_name" -o json 2>/dev/null); then
+    log warn "⚠️  Could not list ingresses to check whether ALB '$alb_name' is being provisioned; assuming it is" >&2
+    return 0
+  fi
+
+  timeout=$(get_config_value \
+    --env ALB_AUTOCREATE_TIMEOUT_SECONDS \
+    --provider '.providers["container-orchestration"].balancer.autocreate_timeout_seconds' \
+    --default "300"
+  )
+  [[ "$timeout" =~ ^[0-9]+$ ]] || timeout=300
+
+  if ! fresh=$(echo "$ingresses" | jq --argjson max_age "$((timeout + 60))" '
+    [.items[] | select(now - (.metadata.creationTimestamp | fromdateiso8601) < $max_age)] | length' 2>/dev/null) \
+    || ! [[ "$fresh" =~ ^[0-9]+$ ]]; then
+    log warn "⚠️  Could not read ingresses to check whether ALB '$alb_name' is being provisioned; assuming it is" >&2
+    return 0
+  fi
+
+  [ "$fresh" -gt 0 ]
+}
 
 # Queries AWS ELBv2 to count listener rules on an ALB's HTTPS (443) listener.
 # The default rule is excluded since it always exists.
@@ -34,7 +67,8 @@ _RESOLVE_BALANCER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # least-loaded candidate and no second autocreate is triggered.
 #
 # Usage: get_alb_rule_count <alb_name>
-# Returns: integer rule count on stdout, non-zero exit on failure
+# Returns: integer rule count on stdout; exit 2 when the ALB does not exist
+# (already logged), 1 on any other failure
 get_alb_rule_count() {
   local alb_name="$1"
 
@@ -58,9 +92,15 @@ get_alb_rule_count() {
         # 0 rules on stdout (same contract as the success path below) so the
         # in-flight ALB wins least-loaded selection and we don't trigger a
         # second autocreate.
-        log debug "📋 ALB '$alb_name' not yet visible in AWS (likely being provisioned); treating as 0 rules" >&2
-        echo 0
-        return 0
+        if alb_is_provisioning "$alb_name"; then
+          log debug "📋 ALB '$alb_name' not yet visible in AWS (likely being provisioned); treating as 0 rules" >&2
+          echo 0
+          return 0
+        fi
+        # Registered in the provider but not in AWS and not being created (a
+        # failed autocreate, or a deleted ALB): selecting it would block autocreate.
+        log warn "⚠️  ALB '$alb_name' is registered in the provider but does not exist in AWS and is not being provisioned, skipping" >&2
+        return 2
         ;;
     esac
     return 1
@@ -174,6 +214,54 @@ get_alb_from_route53() {
   echo "$alb_name"
 }
 
+# Usage: get_alb_from_ingress <scope_id>
+# Sets INGRESS_ALB to the ALB of the scope's existing ingresses.
+# Returns non-zero when there is none or kubectl fails.
+get_alb_from_ingress() {
+  local scope_id="$1"
+  local ingresses albs name valid="" err_file
+  local alb_name_pattern='^[A-Za-z0-9]([A-Za-z0-9-]{0,30}[A-Za-z0-9])?$'
+  if [ -z "$scope_id" ]; then
+    return 1
+  fi
+
+  err_file=$(mktemp)
+  if ! ingresses=$(kubectl get ingress -n "$K8S_NAMESPACE" -l "scope_id=$scope_id,nullplatform=true" -o json 2>"$err_file"); then
+    log warn "⚠️  Could not list the ingresses of scope $scope_id in namespace '$K8S_NAMESPACE': $(cat "$err_file")"
+    rm "$err_file"
+    return 1
+  fi
+  rm "$err_file"
+
+  if ! albs=$(echo "$ingresses" | jq -r '
+    [.items[].metadata.annotations // {}
+      | .["alb.ingress.kubernetes.io/load-balancer-name"] // empty]
+    | unique | .[] | @json' 2>&1); then
+    log warn "⚠️  Could not read the ingresses of scope $scope_id: $albs"
+    return 1
+  fi
+
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    name=$(echo "$name" | jq -r .)
+    if [[ "$name" =~ $alb_name_pattern ]]; then
+      valid="${valid:+$valid$'\n'}$name"
+    else
+      log warn "⚠️  Ignoring invalid ALB name in an ingress of scope $scope_id: $(printf '%q' "$name")"
+    fi
+  done <<< "$albs"
+
+  if [ -z "$valid" ]; then
+    log debug "📋 No existing ingress for scope $scope_id"
+    return 1
+  fi
+
+  INGRESS_ALB="${valid%%$'\n'*}"
+  if [ "$INGRESS_ALB" != "$valid" ]; then
+    log warn "⚠️  Ingresses of scope $scope_id point to more than one ALB ($(echo "$valid" | paste -sd ',' - | sed 's/,/, /g')); using '$INGRESS_ALB'"
+  fi
+}
+
 # =============================================================================
 # Main logic
 # =============================================================================
@@ -205,25 +293,48 @@ if [[ "$DNS_TYPE" != "route53" ]]; then
   return 0 2>/dev/null || true
 fi
 
-# Priority 1: Check Route53 for an existing DNS record (DNS/ingress consistency)
-SCOPE_DOMAIN_VAL=$(echo "$CONTEXT" | jq -r '.scope.domain // empty')
-EXISTING_ALB=""
+ROUTE53_LOOKUP_ENABLED=$(get_config_value \
+  --env ALB_ROUTE53_LOOKUP_ENABLED \
+  --provider '.providers["scope-configurations"].networking.alb_route53_lookup_enabled' \
+  --provider '.providers["container-orchestration"].balancer.route53_lookup_enabled' \
+  --default "true"
+)
 
-if [ -n "$SCOPE_DOMAIN_VAL" ]; then
-  log debug "📋 Looking up Route53 alias for domain '$SCOPE_DOMAIN_VAL'..."
-  EXISTING_ALB=$(get_alb_from_route53 "$SCOPE_DOMAIN_VAL" "$REGION" 2>/dev/null) || true
+# Priority 1: Check Route53 for an existing DNS record (DNS/ingress consistency)
+if [ "$ROUTE53_LOOKUP_ENABLED" != "true" ]; then
+  log debug "📋 Route53 lookup disabled; skipping DNS record check"
+else
+  SCOPE_DOMAIN_VAL=$(echo "$CONTEXT" | jq -r '.scope.domain // empty')
+  EXISTING_ALB=""
+
+  if [ -n "$SCOPE_DOMAIN_VAL" ]; then
+    log debug "📋 Looking up Route53 alias for domain '$SCOPE_DOMAIN_VAL'..."
+    EXISTING_ALB=$(get_alb_from_route53 "$SCOPE_DOMAIN_VAL" "$REGION" 2>/dev/null) || true
+  fi
+
+  if [ -n "$EXISTING_ALB" ]; then
+    log info "📝 Using ALB '$EXISTING_ALB' from Route53 record for $SCOPE_DOMAIN_VAL"
+    ALB_NAME="$EXISTING_ALB"
+    export ALB_NAME
+    return 0 2>/dev/null || true
+  fi
+
+  log debug "📋 No Route53 record found"
 fi
 
-if [ -n "$EXISTING_ALB" ]; then
-  log info "📝 Using ALB '$EXISTING_ALB' from Route53 record for $SCOPE_DOMAIN_VAL"
-  ALB_NAME="$EXISTING_ALB"
+# Priority 2: the ALB the scope's existing ingress already runs on
+SCOPE_ID_VAL=$(echo "$CONTEXT" | jq -r '.scope.id // empty')
+INGRESS_ALB=""
+if get_alb_from_ingress "$SCOPE_ID_VAL"; then
+  log info "📝 Using ALB '$INGRESS_ALB' from the existing ingress of scope $SCOPE_ID_VAL"
+  ALB_NAME="$INGRESS_ALB"
   export ALB_NAME
   return 0 2>/dev/null || true
 fi
 
-log debug "📋 No Route53 record found; evaluating candidate pool"
+log debug "📋 Evaluating candidate pool"
 
-# Priority 2: build candidate pool (base + any additional balancers from provider)
+# Priority 3: build candidate pool (base + any additional balancers from provider)
 ADDITIONAL_BALANCERS=""
 if [ "$INGRESS_VISIBILITY" = "internet-facing" ]; then
   ADDITIONAL_BALANCERS=$(get_config_value \
@@ -256,10 +367,12 @@ for CANDIDATE in $CANDIDATES; do
   # No outer stderr redirect: get_alb_rule_count locally suppresses raw aws
   # CLI stderr and emits only intentional `log` messages there, which we want
   # visible in the operator output.
-  RULE_COUNT=$(get_alb_rule_count "$CANDIDATE") || {
-    log warn "⚠️  Could not query rules for ALB '$CANDIDATE', skipping"
+  RULE_COUNT_EXIT=0
+  RULE_COUNT=$(get_alb_rule_count "$CANDIDATE") || RULE_COUNT_EXIT=$?
+  if [ "$RULE_COUNT_EXIT" -ne 0 ]; then
+    [ "$RULE_COUNT_EXIT" -eq 2 ] || log warn "⚠️  Could not query rules for ALB '$CANDIDATE', skipping"
     continue
-  }
+  fi
 
   log debug "📋 ALB '$CANDIDATE': $RULE_COUNT rules"
 
@@ -309,6 +422,9 @@ elif [ "$MIN_RULES" -lt "$MAX_CAPACITY" ]; then
   log debug "📋 Best candidate ALB '$BEST_ALB' is within capacity ($MIN_RULES/$MAX_CAPACITY); autocreate not needed"
 elif [ "$AUTOCREATE_ENABLED" != "true" ]; then
   log debug "📋 Best candidate ALB '$BEST_ALB' is over capacity ($MIN_RULES/$MAX_CAPACITY) but autocreate is disabled; validate_alb_capacity will reject the deployment"
+elif [ "${ALB_AUTOCREATE_ALLOWED:-false}" != "true" ]; then
+  # Only the scope create workflow applies the dummy ingress; elsewhere the new name would be a ghost
+  log debug "📋 Best candidate ALB '$BEST_ALB' is over capacity ($MIN_RULES/$MAX_CAPACITY); autocreate only runs on scope creation"
 else
   log info "🔧 Best candidate ALB '$BEST_ALB' is at or above capacity ($MIN_RULES/$MAX_CAPACITY); triggering autocreate"
   # autocreate_alb exports ALB_NAME with the new name (or exits on failure)

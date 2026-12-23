@@ -25,13 +25,10 @@ DEPLOYMENT_ID=$(echo "$CONTEXT" | jq .scope.current_active_deployment -r)
 
 SCOPE_ID=$(echo "$CONTEXT" | jq .scope.id -r)
 
-K8S_NAMESPACE=$(echo "$CONTEXT" | jq -r --arg default "$K8S_NAMESPACE" '
-  .providers["container-orchestration"].cluster.namespace // $default
-')
-
 # Find the namespace the scope actually runs in, which may differ from the configured one
+# Same configured namespace as scope/build_context (providers and NAMESPACE_OVERRIDE included)
 source "${SERVICE_PATH:-$(dirname "$0")/..}/utils/resolve_k8s_namespace"
-resolve_k8s_namespace "$K8S_NAMESPACE" || exit 1
+resolve_k8s_namespace "$(k8s_configured_namespace)" || exit 1
 
 require_resource deployment "$K8S_NAMESPACE" "$DEPLOYMENT_ID" DEPLOYMENT_NAME
 

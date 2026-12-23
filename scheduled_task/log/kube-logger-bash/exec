@@ -42,7 +42,13 @@ parse_args() {
             -a|--application-id) APPLICATION_ID="$2"; shift 2 ;;
             -s|--scope-id) SCOPE_ID="$2"; shift 2 ;;
             -d|--deployment-id) DEPLOYMENT_ID="$2"; shift 2 ;;
-            -l|--limit) LIMIT="$2"; shift 2 ;;
+            -l|--limit)
+                LIMIT="$2"
+                if [[ ! "$LIMIT" =~ ^[0-9]+$ ]]; then
+                    echo "Error: --limit must be a number" >&2
+                    exit 1
+                fi
+                shift 2 ;;
             -t|--next-page-token) NEXT_PAGE_TOKEN="$2"; shift 2 ;;
             -f|--filter) FILTER_PATTERN="$2"; shift 2 ;;
             --start-time) START_TIME="$2"; shift 2 ;;
@@ -105,11 +111,13 @@ calculate_pod_limit() {
 
 get_pod_logs() {
     local pod="$1" since="$2" pod_limit="$3"
-    local args="-n $NAMESPACE logs $pod -c $DEFAULT_CONTAINER_NAME --timestamps=true"
-    [[ -n "$since" ]] && args="$args --since-time=$since"
+    local args=(-n "$NAMESPACE" logs "$pod" -c "$DEFAULT_CONTAINER_NAME" --timestamps=true)
+    if [[ "$since" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$ ]]; then
+        args+=("--since-time=$since")
+    fi
     local bytes=$((pod_limit * 1024))
-    args="$args --limit-bytes=$bytes"
-    kubectl $args 2>/dev/null || echo ""
+    args+=("--limit-bytes=$bytes")
+    kubectl "${args[@]}" 2>/dev/null || echo ""
 }
 
 process_log_lines() {

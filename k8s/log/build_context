@@ -14,3 +14,8 @@ if [ -z "$APPLICATION_ID" ]; then
     echo "Error: Missing required parameters: APPLICATION_ID" >&2
     exit 1
 fi
+
+if [[ -n "$LIMIT" && ! "$LIMIT" =~ ^[0-9]+$ ]]; then
+    echo "Error: limit must be a number, got '$LIMIT'" >&2
+    exit 1
+fi
