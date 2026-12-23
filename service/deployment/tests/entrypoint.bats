@@ -453,3 +453,23 @@ lease_held_then_released() {
   assert_contains "$output" "WORKFLOW RAN"
   [ ! -f "$LEASE_FILE" ]
 }
+
+@test "deployment entrypoint: a SERVICE_PATH with spaces is passed as one argument" {
+  np() {
+    [[ "$*" == *"--help"* ]] && return 0
+    printf '%s\n' "$@" > "$BATS_TEST_TMPDIR/np.args"
+  }
+  export -f np
+  local service_path="$BATS_TEST_TMPDIR/my services"
+  mkdir -p "$service_path/deployment/workflows"
+  touch "$service_path/deployment/workflows/initial.yaml"
+  cp "$PROJECT_ROOT/k8s/deployment/deployment_status" "$service_path/deployment/"
+  export SERVICE_PATH="$service_path"
+  export SERVICE_ACTION="start-initial"
+  unset DEPLOYMENT_ID
+
+  run bash "$BATS_TEST_DIRNAME/../entrypoint"
+
+  [ "$status" -eq 0 ]
+  grep -qxF -- "$service_path/deployment/workflows/initial.yaml" "$BATS_TEST_TMPDIR/np.args"
+}

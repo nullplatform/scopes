@@ -188,26 +188,35 @@ teardown() {
 # =============================================================================
 # Service Account Name Generation Tests
 # =============================================================================
-@test "service account: generates name when IAM enabled, empty when disabled" {
-  SCOPE_ID="scope-123"
+@test "service account: IAM enabled names it after the prefix and the scope id" {
+  setup_full_build_context
+  export IAM='{"ENABLED":"true","PREFIX":"np-role"}'
 
-  # IAM enabled
-  IAM='{"ENABLED":"true","PREFIX":"np-role"}'
-  IAM_ENABLED=$(echo "$IAM" | jq -r .ENABLED)
-  SERVICE_ACCOUNT_NAME=""
-  if [[ "$IAM_ENABLED" == "true" ]]; then
-    SERVICE_ACCOUNT_NAME=$(echo "$IAM" | jq -r .PREFIX)-"$SCOPE_ID"
-  fi
-  assert_equal "$SERVICE_ACCOUNT_NAME" "np-role-scope-123"
+  source "$SCRIPT"
 
-  # IAM disabled
-  IAM='{"ENABLED":"false","PREFIX":"np-role"}'
-  IAM_ENABLED=$(echo "$IAM" | jq -r .ENABLED)
-  SERVICE_ACCOUNT_NAME=""
-  if [[ "$IAM_ENABLED" == "true" ]]; then
-    SERVICE_ACCOUNT_NAME=$(echo "$IAM" | jq -r .PREFIX)-"$SCOPE_ID"
-  fi
-  assert_empty "$SERVICE_ACCOUNT_NAME"
+  assert_equal "$(echo "$CONTEXT" | jq -r '.service_account_name')" "np-role-$SCOPE_ID"
+}
+
+@test "service account: IAM disabled runs the pods under <IAM.PREFIX>-<scope id>" {
+  setup_full_build_context
+  export IAM='{"ENABLED":"false","PREFIX":"np-role","MODE":"gke"}'
+  export AWS_LOG="$NP_OUTPUT_DIR/aws.log"
+  aws() { echo "$*" >> "$AWS_LOG"; return 1; }
+  export -f aws
+
+  source "$SCRIPT"
+
+  assert_equal "$(echo "$CONTEXT" | jq -r '.service_account_name')" "np-role-$SCOPE_ID"
+  assert_empty "$(cat "$AWS_LOG" 2>/dev/null)"
+}
+
+@test "service account: IAM not set runs the pods under nullplatform-scope-<scope id>" {
+  setup_full_build_context
+  unset IAM
+
+  source "$SCRIPT"
+
+  assert_equal "$(echo "$CONTEXT" | jq -r '.service_account_name')" "nullplatform-scope-$SCOPE_ID"
 }
 
 # =============================================================================
@@ -1601,6 +1610,48 @@ EOF
   [ "$output" = "istio" ]
 }
 
+@test "traffic_proxy: lee istio del provider container-orchestration" {
+  eval "$(sed -n '/^resolve_traffic_proxy()/,/^}/p' "$PROJECT_ROOT/k8s/deployment/build_context")"
+  unset TRAFFIC_PROXY
+  export CONTEXT='{"providers":{"container-orchestration":{"traffic_manager":{"traffic_proxy":"istio"}}}}'
+
+  run resolve_traffic_proxy
+  [ "$status" -eq 0 ]
+  [ "$output" = "istio" ]
+}
+
+@test "traffic_proxy: container-orchestration le gana a la variable de entorno" {
+  eval "$(sed -n '/^resolve_traffic_proxy()/,/^}/p' "$PROJECT_ROOT/k8s/deployment/build_context")"
+  export TRAFFIC_PROXY=istio
+  export CONTEXT='{"providers":{"container-orchestration":{"traffic_manager":{"traffic_proxy":"nginx"}}}}'
+
+  run resolve_traffic_proxy
+  [ "$status" -eq 0 ]
+  [ "$output" = "nginx" ]
+}
+
+@test "traffic_proxy: scope-configurations le gana a container-orchestration" {
+  eval "$(sed -n '/^resolve_traffic_proxy()/,/^}/p' "$PROJECT_ROOT/k8s/deployment/build_context")"
+  unset TRAFFIC_PROXY
+  export CONTEXT='{"providers":{
+    "scope-configurations":{"deployment":{"traffic_proxy":"nginx"}},
+    "container-orchestration":{"traffic_manager":{"traffic_proxy":"istio"}}}}'
+
+  run resolve_traffic_proxy
+  [ "$status" -eq 0 ]
+  [ "$output" = "nginx" ]
+}
+
+@test "traffic_proxy: la variable de entorno se mantiene si container-orchestration no trae el campo" {
+  eval "$(sed -n '/^resolve_traffic_proxy()/,/^}/p' "$PROJECT_ROOT/k8s/deployment/build_context")"
+  export TRAFFIC_PROXY=istio
+  export CONTEXT='{"providers":{"container-orchestration":{"traffic_manager":{"version":"1.9.2","port":80}}}}'
+
+  run resolve_traffic_proxy
+  [ "$status" -eq 0 ]
+  [ "$output" = "istio" ]
+}
+
 @test "traffic_proxy: rechaza un valor desconocido" {
   eval "$(sed -n '/^resolve_traffic_proxy()/,/^}/p' "$PROJECT_ROOT/k8s/deployment/build_context")"
   export TRAFFIC_PROXY=envoy
@@ -1647,7 +1698,7 @@ EOF
 💡 Possible causes:
    - Typo in the configured value (e.g. 'Istio' or 'envoy')
 🔧 How to fix:
-   • Set TRAFFIC_PROXY to one of: nginx, istio
+   • Use nginx or istio in the scope-configurations provider (deployment.traffic_proxy), the container-orchestration provider (traffic_manager.traffic_proxy) or the TRAFFIC_PROXY variable
 EOF
 )
   assert_contains "$output" "$expected"
@@ -1767,4 +1818,39 @@ SCRIPT
 
   [ "$status" -ne 0 ]
   assert_contains "$output" "❌ Could not render the IAM role name from prefix '{.account.slug | ascii}'"
+}
+
+@test "service account: gke runs the pods under the application and environment service account" {
+  setup_full_build_context
+  export IAM='{"ENABLED":"true","PREFIX":"np-role","MODE":"gke"}'
+  CONTEXT=$(echo "$CONTEXT" | jq '.application.id = 400 | .scope.dimensions = {"environment": "QA-1"}')
+  export AWS_LOG="$NP_OUTPUT_DIR/aws.log"
+  aws() { echo "$*" >> "$AWS_LOG"; return 1; }
+  export -f aws
+
+  source "$SCRIPT"
+
+  assert_equal "$(echo "$CONTEXT" | jq -r '.service_account_name')" "np-400-qa-1"
+  assert_empty "$(cat "$AWS_LOG" 2>/dev/null)"
+}
+
+@test "service account: gke fails the deployment when the scope has no environment dimension" {
+  setup_full_build_context
+  export IAM='{"ENABLED":"true","MODE":"gke"}'
+  CONTEXT=$(echo "$CONTEXT" | jq '.application.id = 400')
+
+  run source "$SCRIPT"
+
+  [ "$status" -ne 0 ]
+  assert_contains "$output" "IAM.MODE gke needs the scope's 'environment' dimension"
+}
+
+@test "service account: gke takes the environment from IAM.DIMENSION" {
+  setup_full_build_context
+  export IAM='{"ENABLED":"true","MODE":"gke","DIMENSION":"env"}'
+  CONTEXT=$(echo "$CONTEXT" | jq '.application.id = 400 | .scope.dimensions = {"environment": "production", "env": "dev"}')
+
+  source "$SCRIPT"
+
+  assert_equal "$(echo "$CONTEXT" | jq -r '.service_account_name')" "np-400-dev"
 }
