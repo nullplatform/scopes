@@ -10,7 +10,7 @@
 
 # kubectl built from the release source with a newer golang.org/x/net. Drop this
 # stage and go back to the dl.k8s.io download once a release ships it.
-FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine AS kubectl
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS kubectl
 ARG KUBECTL_VERSION=1.37.4
 ARG KUBECTL_COMMIT=f1f5c455cad34a306c94bf844cc68f5feb1ee861
 ARG XNET_VERSION=v0.64.0
