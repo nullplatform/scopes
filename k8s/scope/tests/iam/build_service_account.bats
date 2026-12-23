@@ -109,7 +109,7 @@ teardown() {
   assert_contains "$output" "📋 IAM is not enabled, building service account 'nullplatform-scope-test-scope-123' without an IAM role"
 }
 
-@test "build_service_account: IAM disabled ignores IAM.PREFIX and IAM.MODE" {
+@test "build_service_account: IAM disabled names the service account with IAM.PREFIX and ignores IAM.MODE" {
   export IAM='{"ENABLED":false,"PREFIX":"other","MODE":"gke"}'
   aws() { echo "aws must not be called" >&2; return 1; }
   kubectl() { echo "kubectl must not be called" >&2; return 1; }
@@ -118,7 +118,7 @@ teardown() {
   run bash -c 'source "$SCRIPT"'
 
   assert_equal "$status" "0"
-  assert_contains "$output" "building service account 'nullplatform-scope-test-scope-123' without an IAM role"
+  assert_contains "$output" "📋 IAM is not enabled, building service account 'other-test-scope-123' without an IAM role"
 }
 
 @test "build_service_account: IAM disabled on delete builds the manifest of the scope's service account" {

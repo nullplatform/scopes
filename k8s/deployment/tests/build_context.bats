@@ -197,7 +197,7 @@ teardown() {
   assert_equal "$(echo "$CONTEXT" | jq -r '.service_account_name')" "np-role-$SCOPE_ID"
 }
 
-@test "service account: IAM disabled runs the pods under nullplatform-scope-<scope id>" {
+@test "service account: IAM disabled runs the pods under <IAM.PREFIX>-<scope id>" {
   setup_full_build_context
   export IAM='{"ENABLED":"false","PREFIX":"np-role","MODE":"gke"}'
   export AWS_LOG="$NP_OUTPUT_DIR/aws.log"
@@ -206,7 +206,7 @@ teardown() {
 
   source "$SCRIPT"
 
-  assert_equal "$(echo "$CONTEXT" | jq -r '.service_account_name')" "nullplatform-scope-$SCOPE_ID"
+  assert_equal "$(echo "$CONTEXT" | jq -r '.service_account_name')" "np-role-$SCOPE_ID"
   assert_empty "$(cat "$AWS_LOG" 2>/dev/null)"
 }
 
