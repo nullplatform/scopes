@@ -337,6 +337,9 @@ CONTEXT=$(echo "$CONTEXT" | jq --argjson names "$RESOLVED_NAMES" '
     then .scope.capabilities.additional_ports = $names.additional_ports
     else . end')
 
+source "$SCRIPT_DIR/networking/resolve_service_to_service"
+CONTEXT=$(resolve_service_to_service) || exit 1
+
 export CONTEXT
 export REGION
 export DOMAIN

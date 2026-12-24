@@ -1,0 +1,69 @@
+#!/bin/bash
+
+NP_SERVICE_TO_SERVICE_LABEL="nullplatform.io/stable-service=true"
+
+resolve_service_to_service() {
+  local enabled name
+  enabled=$(get_config_value \
+    --provider '.providers["container-orchestration"].gateway.service_to_service.enabled' \
+    --default "false"
+  )
+
+  if [ "$enabled" != "true" ]; then
+    log debug "🔍 Cluster-local URLs are off (gateway.service_to_service.enabled in the container-orchestration provider)" >&2
+    echo "$CONTEXT"
+    return 0
+  fi
+
+  local gateway_name="$GATEWAY_NAME"
+  if [ "$SCOPE_VISIBILITY" = "public" ]; then
+    gateway_name=$(get_config_value \
+      --provider '.providers["scope-configurations"].networking.gateway_private_name' \
+      --provider '.providers["container-orchestration"].gateway.private_name' \
+      --default "${PRIVATE_GATEWAY_NAME:-gateway-internal}"
+    )
+  fi
+
+  name=$(service_to_service_name) || return 1
+
+  echo "$CONTEXT" | jq --arg svc "$name" --arg gw "$gateway_name" '
+    .names.stable_service = $svc
+    | .service_to_service = {
+        enabled: true,
+        gateway_name: $gw,
+        gateway_namespace: .gateway_namespace,
+        gateway_host: "\($gw)-istio.\(.gateway_namespace).svc.cluster.local",
+        listener_prefix: "in-cluster-",
+        hostnames: ["\($svc).\(.k8s_namespace).svc.cluster.local"]
+      }'
+}
+
+service_to_service_name() {
+  local custom name existing status
+  custom=$(echo "$CONTEXT" | jq -r '.scope.capabilities.service_to_service_name // ""')
+  if [ -n "$custom" ]; then
+    echo "$custom"
+    return 0
+  fi
+
+  name=$(np_name_render 63 "{.application.slug}-{.scope.slug}") || return 1
+
+  existing=$(np_naming_list_by_label service "${K8S_NAMESPACE:-nullplatform}" \
+    "$NP_SERVICE_TO_SERVICE_LABEL,scope_id=$(echo "$CONTEXT" | jq -r '.scope.id'),!nullplatform.io/stable-service-custom")
+  status=$?
+
+  case "$status" in
+    0)
+      existing="${existing%% *}"
+      if [ "$existing" != "$name" ]; then
+        log info "✅ Keeping the existing cluster-local URL name '$existing'" >&2
+      fi
+      echo "$existing"
+      ;;
+    2) echo "$name" ;;
+    *)
+      np_naming_discover_error "the scope's existing cluster-local URL name" "service"
+      return 1
+      ;;
+  esac
+}

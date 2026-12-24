@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+- k8s scopes on Istio can get a cluster-local URL, `{app}-{scope}.{namespace}.svc.cluster.local`, that other apps in the cluster call with the blue-green weights. Off by default: `gateway.service_to_service.enabled` in the container-orchestration provider. See `k8s/docs/service-to-service.md`
+- k8s scopes can set the name of their cluster-local URL in the scope form (ADVANCED → Cluster-local URL name)
+- k8s deployments with the istio service template always create a Service per additional HTTP and GRPC port
+- Fix: k8s deployments verify an HTTPRoute scope's routes whatever the DNS type; with `route53` they verified an Ingress and failed
+- k8s finalize fails, before deleting the previous deployment, if an HTTPRoute still sends it traffic
+- k8s HTTP metrics from Prometheus accept a `traffic` filter and group-by: `internal` (through the cluster-local URL) or `external`. Needs a logs controller that emits the `traffic` label
+
 ## [1.25.0] - 2026-12-23
 - k8s scopes run as a Kubernetes service account of their own when `IAM.ENABLED` is off: `<IAM.PREFIX>-<scope id>`, the name IAM gives it, or `nullplatform-scope-<scope id>` without a prefix, with no IAM role and no annotation. The scope's create builds it and its delete removes it. A scope created before gets it on its next deployment, and its pods move to it from the namespace's `default` service account. The agent needs to create, patch and delete `serviceaccounts` in the scopes' namespaces. With `IAM.ENABLED` on nothing changes
 - k8s scopes created before `IAM.ENABLED` was turned on get their IAM role and service account on their next deployment, and a failed role lookup says whether the agent lacks `iam:GetRole` or AWS could not be reached
