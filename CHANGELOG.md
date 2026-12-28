@@ -8,13 +8,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.25.1] - 2026-12-28
 - Fix: rolling back the first deployment of a k8s scope no longer fails after deleting it when an override step left `set -e` on
 - Fix: a k8s deployment that creates the scope's IAM role deletes it when a policy cannot be attached
-- Fix: a k8s deployment with `IAM.MODE: pod_identity` creates the missing pod identity association of an IAM role without tags
-- Fix: a k8s deployment fails with a message when `IAM` is not a JSON object or the service account context cannot be written
-- Fix: the ingress reconciliation check reports a missing ingress, ALB or listeners when an override step left `set -e` on
-- Fix: k8s scope metrics no longer fail when an override step left `set -u` on and `PROMETHEUS_URL`, `DATADOG_API_KEY` or a metric argument is not set
-- Fix: publishing ALB metrics no longer fails the traffic switch when an AWS call fails or `DATADOG_API_KEY` is not set and an override step left `set -euo pipefail` on
-- Fix: waiting for a k8s deployment reports a failed status read or a missing deployment when an override step left `set -e` on
-- Fix: ALB metrics report the target group count when it can be read and zero when it cannot
 - Fix: the error for an invalid `IAM` value says how to fix it
 
 ## [1.25.0] - 2026-12-23
