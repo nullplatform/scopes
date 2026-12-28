@@ -885,3 +885,15 @@ gke_delete_setup() {
   assert_contains "$output" "❌ Failed to write the service account context"
   [[ "$output" != *NEXT_STEP* ]]
 }
+
+@test "build_service_account: IAM null builds the scope's own service account without a role" {
+  export IAM='null'
+  export CONTEXT='{"k8s_namespace":"test-ns","scope":{"id":"123"}}'
+  aws() { echo "aws must not be called" >&2; return 1; }
+  export -f aws
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "IAM is not enabled, building service account 'nullplatform-scope-test-scope-123' without an IAM role"
+}

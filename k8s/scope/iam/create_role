@@ -245,7 +245,7 @@ delete_created_role() {
   done
   if ! delete_role_out=$(aws iam delete-role --role-name "$ROLE_NAME" 2>&1); then
     log error "   ❌ Failed to delete IAM role '$ROLE_NAME': ${delete_role_out}"
-    log error "   • Delete it by hand before retrying, or the next attempt keeps it without its policies: aws iam delete-role --role-name $ROLE_NAME"
+    log error "   • Before retrying, detach and delete its policies and delete it by hand, or the next attempt keeps it without its policies: aws iam delete-role --role-name $ROLE_NAME"
     return 1
   fi
   log warn "   ⚠️  Deleted IAM role '$ROLE_NAME' so the next attempt creates it again with all its policies"
