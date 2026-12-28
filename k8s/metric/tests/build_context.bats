@@ -351,3 +351,31 @@ run_with_context() {
   assert_equal "$status" 0
   assert_contains "$output" "METRIC_NAME=system.cpu_usage_percentage"
 }
+
+@test "the source resolves without PROMETHEUS_URL, DATADOG_API_KEY or METRIC set when an earlier step left set -u on" {
+  export NP_PROVIDERS="{\"results\":[$PROMETHEUS_PROVIDER]}"
+  export CONTEXT='{"arguments":{"scope_id":"1234","application_id":"42"}}'
+  unset METRIC
+
+  run bash -c "set -u && source \"$BUILD_CONTEXT\" && echo \"source=\$METRICS_SOURCE\""
+
+  [ "$status" -eq 0 ]
+  assert_contains "$output" "source=prometheus"
+}
+
+@test "a metric query with only a time range runs through each source when an earlier step left set -u on" {
+  cat > "$BATS_TEST_TMPDIR/bin/curl" <<'CURL'
+#!/bin/bash
+echo '{"status":"success","data":{"result":[]},"series":[]}'
+CURL
+  chmod +x "$BATS_TEST_TMPDIR/bin/curl"
+  export CONTEXT='{"arguments":{"scope_id":"1234","metric":"http.rpm","time_range":"1h","application_id":"42"}}'
+  export PROMETHEUS_URL="http://prometheus.monitoring:9090" DATADOG_API_KEY="dd-api" DATADOG_APP_KEY="dd-app"
+
+  for source in prometheus datadog; do
+    run bash -c "set -u && METRICS_SOURCE=$source && source \"$BUILD_CONTEXT\" && source \"$SERVICE_PATH/metric/sources/$source/metric\""
+
+    [ "$status" -eq 0 ]
+    assert_contains "$output" '"metric":"http.rpm"'
+  done
+}

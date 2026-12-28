@@ -6,7 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [1.25.1] - 2026-12-28
-- Fix: the k8s AWS requirements module grants `elasticloadbalancing:AddTags` on ALBs, so ALB autocreate applies its audit tags. They failed with `Could not tag ALB`
+- Fix: rolling back the first deployment of a k8s scope no longer fails after deleting it when an override step left `set -e` on
+- Fix: a k8s deployment that creates the scope's IAM role deletes it when a policy cannot be attached
+- Fix: the error for an invalid `IAM` value says how to fix it
 
 ## [1.25.0] - 2026-12-23
 - k8s scopes run as a Kubernetes service account of their own when `IAM.ENABLED` is off: `<IAM.PREFIX>-<scope id>`, the name IAM gives it, or `nullplatform-scope-<scope id>` without a prefix, with no IAM role and no annotation. The scope's create builds it and its delete removes it. A scope created before gets it on its next deployment, and its pods move to it from the namespace's `default` service account. The agent needs to create, patch and delete `serviceaccounts` in the scopes' namespaces. With `IAM.ENABLED` on nothing changes

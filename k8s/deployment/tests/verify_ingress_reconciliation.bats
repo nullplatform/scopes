@@ -922,3 +922,34 @@ run_finalize_with_controller_event() {
   [[ "$output" != *"blocks every ingress in its ALB group"* ]] || false
   [[ "$output" != *"TRACE failure"* ]] || false
 }
+
+@test "verify_ingress_reconciliation: explains a missing ingress when an earlier step left set -euo pipefail on" {
+  run bash -c "
+    kubectl() { [[ \"\$1 \$2\" == 'get ingress' ]] && return 1; return 0; }
+    export -f kubectl
+    export K8S_NAMESPACE='$K8S_NAMESPACE' SCOPE_ID='$SCOPE_ID' INGRESS_VISIBILITY='$INGRESS_VISIBILITY'
+    export MAX_WAIT_SECONDS='$MAX_WAIT_SECONDS' CHECK_INTERVAL='$CHECK_INTERVAL' CONTEXT='$CONTEXT'
+    export ALB_RECONCILIATION_ENABLED='$ALB_RECONCILIATION_ENABLED' REGION='$REGION'
+    set -euo pipefail
+    source '$BATS_TEST_DIRNAME/../verify_ingress_reconciliation'
+  "
+
+  [ "$status" -eq 1 ]
+  assert_contains "$output" "❌ Failed to get ingress k-8-s-my-app-scope-123-internet-facing"
+}
+
+@test "verify_ingress_reconciliation: explains a missing ALB when an earlier step left set -euo pipefail on" {
+  run bash -c "
+    kubectl() { echo '{\"metadata\": {\"resourceVersion\": \"12345\"}}'; }
+    aws() { echo 'An error occurred (LoadBalancerNotFound)'; return 1; }
+    export -f kubectl aws
+    export K8S_NAMESPACE='$K8S_NAMESPACE' SCOPE_ID='$SCOPE_ID' INGRESS_VISIBILITY='$INGRESS_VISIBILITY'
+    export MAX_WAIT_SECONDS='$MAX_WAIT_SECONDS' CHECK_INTERVAL='$CHECK_INTERVAL' CONTEXT='$CONTEXT'
+    export ALB_RECONCILIATION_ENABLED='true' REGION='$REGION'
+    set -euo pipefail
+    source '$BATS_TEST_DIRNAME/../verify_ingress_reconciliation'
+  "
+
+  [ "$status" -eq 1 ]
+  assert_contains "$output" "⚠️  Could not find ALB: k8s-test-alb"
+}
