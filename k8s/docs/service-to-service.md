@@ -19,6 +19,7 @@ Calls go through the scope's private Istio gateway and follow the same blue-gree
 - GRPC ports use an `HTTPRoute` too (gRPC is HTTP/2; no method matching is needed, and cleanup and verification stay on one kind). Their per-deployment Service port gets `name: grpc-<port>` and `appProtocol: grpc` so the gateway speaks HTTP/2 to the pods, and the stable Service names the port `grpc-<port>`.
 - ExternalName does not remap ports: the gateway needs a listener for every port of the scope. The deployment fails naming the missing ones.
 - The objects carry `nullplatform.io/stable-service: "true"` and the scope labels, but no `deployment_id`, so they live as long as the scope's route: created by the initial deployment, updated by switch traffic, finalize and rollback, deleted with it.
+- The internal routes set `x-nullplatform-traffic: internal` and the scope's main route removes it, so the logs controller labels the request `traffic=internal` and callers outside the cluster cannot fake it.
 - The internal routes end in `-http-<port>` so the naming engine never mistakes them for the scope's main HTTPRoute.
 
 ## Gateway
@@ -59,5 +60,5 @@ kubectl delete svc,httproute -n <namespace> -l nullplatform.io/stable-service=tr
 
 ## Limits
 
-- Route ownership: the `base` chart (`gateway.inCluster.routeOwnership`, on by default when the cluster supports it, Kubernetes >= 1.30) rejects HTTPRoutes/GRPCRoutes that claim a `.svc` name of another namespace. With it off, any namespace allowed to create routes can take a scope's traffic.
+- Route ownership: the `base` chart (`gateway.inCluster.routeOwnership`, on by default, Kubernetes >= 1.30) rejects routes on the private gateway that claim a `.svc` name of another namespace. With it off, any namespace allowed to create routes can take a scope's traffic.
 - No access control between apps: any pod in the cluster can call any scope's cluster-local URL, as with a plain k8s Service. Restricting callers (e.g. an Istio `AuthorizationPolicy` on the gateway) is out of scope for this version.

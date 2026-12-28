@@ -11,7 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - k8s deployments with the istio service template always create a Service per additional HTTP and GRPC port
 - Fix: k8s deployments verify an HTTPRoute scope's routes whatever the DNS type; with `route53` they verified an Ingress and failed
 - k8s finalize fails, before deleting the previous deployment, if an HTTPRoute still sends it traffic
-- k8s HTTP metrics from Prometheus accept a `traffic` filter and group-by: `internal` (through the cluster-local URL) or `external`. Needs a logs controller that emits the `traffic` label
+- k8s HTTP metrics from Prometheus accept a `traffic` filter and group-by: `internal` (through the cluster-local URL) or `external`. Needs a logs controller that emits the `traffic` label and a gateway access log with the `traffic` field
+- k8s HTTPRoutes on Istio: the cluster-local routes set `x-nullplatform-traffic: internal` and the scope's main route removes it
 
 ## [1.25.1] - 2026-12-28
 - Fix: rolling back the first deployment of a k8s scope no longer fails after deleting it when an override step left `set -e` on

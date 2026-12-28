@@ -73,6 +73,12 @@ spec:
           name: {{ .names.deployment }}
           port: {{ .main_http_port }}
           weight: {{ .deployment.strategy_data.desired_switched_traffic }}
+      # Only the in-cluster routes may mark a request as internal
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            remove:
+              - x-nullplatform-traffic
       matches:
         - path:
             type: PathPrefix
@@ -128,6 +134,12 @@ spec:
           name: {{ .names.deployment }}
           port: {{ .main_http_port }}
           weight: {{ .deployment.strategy_data.desired_switched_traffic }}
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            set:
+              - name: x-nullplatform-traffic
+                value: internal
       matches:
         - path:
             type: PathPrefix
@@ -178,6 +190,12 @@ spec:
           port: {{ .port }}
           weight: 100
 {{- end }}
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            set:
+              - name: x-nullplatform-traffic
+                value: internal
       matches:
         - path:
             type: PathPrefix

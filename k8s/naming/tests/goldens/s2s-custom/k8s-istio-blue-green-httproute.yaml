@@ -37,6 +37,12 @@ spec:
           name: d-123456-789012
           port: 8080
           weight: 30
+      # Only the in-cluster routes may mark a request as internal
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            remove:
+              - x-nullplatform-traffic
       matches:
         - path:
             type: PathPrefix
@@ -116,6 +122,12 @@ spec:
           name: d-123456-789012
           port: 8080
           weight: 30
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            set:
+              - name: x-nullplatform-traffic
+                value: internal
       matches:
         - path:
             type: PathPrefix
@@ -160,6 +172,12 @@ spec:
           name: d-123456-789012-grpc-9090
           port: 9090
           weight: 30
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            set:
+              - name: x-nullplatform-traffic
+                value: internal
       matches:
         - path:
             type: PathPrefix
@@ -204,6 +222,12 @@ spec:
           name: d-123456-789012-http-8083
           port: 8083
           weight: 30
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            set:
+              - name: x-nullplatform-traffic
+                value: internal
       matches:
         - path:
             type: PathPrefix
@@ -243,6 +267,12 @@ spec:
           name: d-123456-789012-http-8082
           port: 8082
           weight: 100
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            set:
+              - name: x-nullplatform-traffic
+                value: internal
       matches:
         - path:
             type: PathPrefix

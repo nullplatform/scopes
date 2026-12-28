@@ -66,6 +66,11 @@ spec:
           name: {{ .names.deployment }}
           port: {{ .main_http_port }}
           weight: 1
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            remove:
+              - x-nullplatform-traffic
       matches:
         - path:
             type: PathPrefix
@@ -116,6 +121,12 @@ spec:
           name: {{ .names.deployment }}
           port: {{ .main_http_port }}
           weight: 1
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            set:
+              - name: x-nullplatform-traffic
+                value: internal
       matches:
         - path:
             type: PathPrefix
@@ -147,6 +158,12 @@ spec:
           name: {{ .service_name }}
           port: {{ .port }}
           weight: 1
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            set:
+              - name: x-nullplatform-traffic
+                value: internal
       matches:
         - path:
             type: PathPrefix
