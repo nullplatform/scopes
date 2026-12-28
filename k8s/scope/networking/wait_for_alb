@@ -9,13 +9,16 @@
 # authoritative registration is in the container-orchestration provider, done
 # by autocreate_alb.
 #
+# When the autocreated ALB fails or times out, releases it (see
+# release_autocreated_alb) so the next create does not reuse its name.
+#
 # Inputs (env vars):
 #   ALB_NAME                         - Resolved ALB name
 #   REGION                           - AWS region
 #   INGRESS_VISIBILITY               - For the visibility tag value
 #   ALB_AUTOCREATED                  - "true" when this scope triggered autocreate
 #   ALB_AUTOCREATE_TIMEOUT_SECONDS   - Max seconds to wait (default 300)
-#   CONTEXT                          - For scope-id in the tag value
+#   CONTEXT                          - Scope id for the tag, scope NRN to find the provider
 
 # Step gating: only block on ALB readiness for the path that actually relies
 # on it — route53 scopes that manage ALBs via the AWS Load Balancer Controller.
@@ -40,6 +43,61 @@ if ! [[ "$TIMEOUT_SECONDS" =~ ^[1-9][0-9]*$ ]]; then
 	log error "❌ ALB_AUTOCREATE_TIMEOUT_SECONDS must be a positive integer, got: '$TIMEOUT_SECONDS'"
 	exit 1
 fi
+
+# Undoes autocreate_alb for an ALB that never came up: deletes its dummy
+# Ingress, then removes its name from the provider, so the next create
+# autocreates again. Kept while any other Ingress joined its group, and when
+# the Ingresses cannot be listed. The dummy goes first: a name left in the
+# provider without it is skipped by resolve_balancer, while a dummy left
+# behind could still bring up an ALB outside the pool.
+release_autocreated_alb() {
+	local ingresses others
+	ingresses=$(kubectl get ingress -A -o json 2>/dev/null) || ingresses=""
+	others=$(echo "$ingresses" | jq --arg name "$ALB_NAME" \
+		'[.items[] | select(.metadata.annotations["alb.ingress.kubernetes.io/group.name"] == $name and .metadata.labels["nullplatform-autocreate"] != "true")] | length' \
+		2>/dev/null) || others=""
+	if [ "$others" != "0" ]; then
+		if [ -z "$others" ]; then
+			log warn "⚠️  Could not list ingresses; keeping autocreated ALB '$ALB_NAME' registered"
+		else
+			log warn "⚠️  Keeping autocreated ALB '$ALB_NAME' registered: $others other ingresses use it"
+		fi
+		return 1
+	fi
+
+	if ! kubectl delete ingress --all-namespaces -l "nullplatform-autocreate=true,alb_name=$ALB_NAME" --ignore-not-found >/dev/null 2>&1; then
+		log warn "⚠️  Could not delete the dummy ingress 'nullplatform-autocreate-$ALB_NAME'; keeping ALB '$ALB_NAME' registered"
+		return 1
+	fi
+
+	local nrn provider_json provider_id patch_body
+	nrn=$(echo "$CONTEXT" | jq -r '.scope.nrn // empty')
+	provider_json=$(np provider list --categories container-orchestration --nrn "$nrn" --format json 2>/dev/null) || provider_json=""
+	provider_id=$(echo "$provider_json" | jq -r '.results[0].id // empty' 2>/dev/null) || provider_id=""
+	patch_body=$(echo "$provider_json" | jq -c --arg name "$ALB_NAME" \
+		'{attributes: {balancer: (reduce ("additional_public_names", "additional_private_names") as $f
+			(.results[0].attributes.balancer // {}; if has($f) then .[$f] -= [$name] else . end))}}' \
+		2>/dev/null) || patch_body=""
+	if [ -z "$provider_id" ] || [ -z "$patch_body" ] \
+		|| ! np provider patch --id "$provider_id" --body "$patch_body" --no-output >/dev/null 2>&1; then
+		log warn "⚠️  Deleted the dummy ingress but could not remove '$ALB_NAME' from the container-orchestration provider; remove it from additional_public_names / additional_private_names"
+		return 1
+	fi
+
+	log info "🧹 Released autocreated ALB '$ALB_NAME': deleted its dummy ingress and removed it from the provider"
+}
+
+# Releases the autocreated ALB on failure and sets RELEASE_NEXT, the --next of
+# the failure explain.
+release_on_failure() {
+	RELEASE_NEXT=""
+	[ "${ALB_AUTOCREATED:-false}" = "true" ] || return 0
+	if release_autocreated_alb; then
+		RELEASE_NEXT="The next scope creation autocreates a new ALB"
+	else
+		RELEASE_NEXT="Remove '$ALB_NAME' from the provider's additional_*_names and delete ingress 'nullplatform-autocreate-$ALB_NAME'"
+	fi
+}
 
 deadline=$(($(date +%s) + TIMEOUT_SECONDS))
 poll_interval=10
@@ -78,6 +136,7 @@ while [ "$(date +%s)" -lt "$deadline" ]; do
 
 		if [ "$state" = "failed" ]; then
 			log error "❌ ALB '$ALB_NAME' reached state 'failed'"
+			release_on_failure
 			exit 1
 		fi
 	fi
@@ -103,9 +162,13 @@ if [ "$state" != "active" ]; then
 	log error "🔧 How to fix:"
 	log error "   • Check controller logs: kubectl -n kube-system logs deploy/aws-load-balancer-controller"
 	log error "   • Verify ALB quota: aws service-quotas get-service-quota --service-code elasticloadbalancing --quota-code L-53DA6B97"
+	release_on_failure
+	explain_next=()
+	[ -n "$RELEASE_NEXT" ] && explain_next=(--next "$RELEASE_NEXT")
 	if command -v np_scope_step_timeout >/dev/null 2>&1; then
 		np_scope_explain --title "Wait for ingress" --severity error \
-			--what "Gave up waiting for ALB '$ALB_NAME' to become active (last state: ${state:-pending})"
+			--what "Gave up waiting for ALB '$ALB_NAME' to become active (last state: ${state:-pending})" \
+			"${explain_next[@]}"
 		np_scope_step_timeout "ALB '$ALB_NAME' not active after ${TIMEOUT_SECONDS}s (last state: ${state:-pending})"
 	fi
 	exit 1

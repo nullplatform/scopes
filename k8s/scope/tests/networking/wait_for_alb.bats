@@ -30,8 +30,8 @@ setup() {
 }
 
 teardown() {
-	unset -f log aws get_config_value
-	unset ALB_AUTOCREATED
+	unset -f log aws get_config_value kubectl np np_scope_step_begin np_scope_wait_heartbeat np_scope_step_timeout np_scope_explain
+	unset ALB_AUTOCREATED KUBECTL_GET_FAILS KUBECTL_DELETE_FAILS NP_PATCH_FAILS
 }
 
 # Builds an aws() mock that returns the given state in a single
@@ -216,4 +216,137 @@ mock_aws_state() {
 	assert_contains "$output" "✅ ALB 'test-alb' is active"
 	assert_contains "$output" "⚠️  Could not tag ALB 'test-alb' (audit only — provider registration already succeeded, continuing)"
 	assert_contains "$output" "💡 The agent role needs the IAM permission 'elasticloadbalancing:AddTags' on Application Load Balancers in region 'us-east-1' to write the audit tags (nullplatform:managed-by, nullplatform:visibility, nullplatform:created-by-scope-id)"
+}
+
+# =============================================================================
+# Release of an autocreated ALB that never comes up
+# =============================================================================
+
+# kubectl and np mocks that log each call to $CALLS. INGRESSES is what
+# `kubectl get ingress -A` returns; KUBECTL_GET_FAILS / KUBECTL_DELETE_FAILS /
+# NP_PATCH_FAILS make that call fail.
+mock_release() {
+	export ALB_AUTOCREATED="true"
+	export ALB_AUTOCREATE_TIMEOUT_SECONDS="1"
+	export CALLS="$BATS_TEST_TMPDIR/calls"
+	: > "$CALLS"
+	export CONTEXT='{
+		"scope": { "id": "scope-1", "nrn": "organization=1:account=2:namespace=3:application=4:scope=5" },
+		"providers": { "container-orchestration": {} }
+	}'
+	export INGRESSES='{"items":[{"metadata":{"labels":{"nullplatform-autocreate":"true","alb_name":"test-alb"},"annotations":{"alb.ingress.kubernetes.io/group.name":"test-alb"}}}]}'
+	kubectl() {
+		echo "kubectl $*" >> "$CALLS"
+		case "$1" in
+			get) [ -z "${KUBECTL_GET_FAILS:-}" ] && echo "$INGRESSES" ;;
+			delete) [ -z "${KUBECTL_DELETE_FAILS:-}" ] ;;
+		esac
+	}
+	np() {
+		echo "np $*" >> "$CALLS"
+		case "$2" in
+			list) echo '{"results":[{"id":"prov-1","attributes":{"balancer":{"public_name":"base","additional_public_names":["other-alb","test-alb"]}}}]}' ;;
+			patch) [ -z "${NP_PATCH_FAILS:-}" ] ;;
+		esac
+	}
+	export -f kubectl np
+	mock_aws_state "provisioning"
+}
+
+@test "wait_for_alb: timeout releases the autocreated ALB from the cluster and the provider" {
+	mock_release
+
+	run bash -c 'source "$SCRIPT"'
+
+	assert_equal "$status" "1"
+	assert_contains "$output" "🧹 Released autocreated ALB 'test-alb': deleted its dummy ingress and removed it from the provider"
+	calls=$(cat "$CALLS")
+	assert_contains "$calls" "kubectl delete ingress --all-namespaces -l nullplatform-autocreate=true,alb_name=test-alb --ignore-not-found"
+	assert_contains "$calls" "np provider list --categories container-orchestration --nrn organization=1:account=2:namespace=3:application=4:scope=5 --format json"
+	assert_contains "$calls" 'np provider patch --id prov-1 --body {"attributes":{"balancer":{"public_name":"base","additional_public_names":["other-alb"]}}} --no-output'
+}
+
+@test "wait_for_alb: state=failed also releases the autocreated ALB" {
+	mock_release
+	mock_aws_state "failed"
+
+	run bash -c 'source "$SCRIPT"'
+
+	assert_equal "$status" "1"
+	assert_contains "$output" "❌ ALB 'test-alb' reached state 'failed'"
+	assert_contains "$output" "🧹 Released autocreated ALB 'test-alb'"
+}
+
+@test "wait_for_alb: keeps the autocreated ALB when another ingress joined its group" {
+	mock_release
+	export INGRESSES='{"items":[
+		{"metadata":{"labels":{"nullplatform-autocreate":"true"},"annotations":{"alb.ingress.kubernetes.io/group.name":"test-alb"}}},
+		{"metadata":{"labels":{"nullplatform":"true"},"annotations":{"alb.ingress.kubernetes.io/group.name":"test-alb"}}}
+	]}'
+
+	run bash -c 'source "$SCRIPT"'
+
+	assert_equal "$status" "1"
+	assert_contains "$output" "⚠️  Keeping autocreated ALB 'test-alb' registered: 1 other ingresses use it"
+	calls=$(cat "$CALLS")
+	[[ "$calls" != *"kubectl delete"* ]]
+	[[ "$calls" != *"np provider"* ]]
+}
+
+@test "wait_for_alb: keeps the autocreated ALB when the ingresses cannot be listed" {
+	mock_release
+	export KUBECTL_GET_FAILS=1
+
+	run bash -c 'source "$SCRIPT"'
+
+	assert_equal "$status" "1"
+	assert_contains "$output" "⚠️  Could not list ingresses; keeping autocreated ALB 'test-alb' registered"
+	[[ "$(cat "$CALLS")" != *"kubectl delete"* ]]
+}
+
+@test "wait_for_alb: keeps the ALB registered when the dummy ingress cannot be deleted" {
+	mock_release
+	export KUBECTL_DELETE_FAILS=1
+
+	run bash -c 'source "$SCRIPT"'
+
+	assert_equal "$status" "1"
+	assert_contains "$output" "⚠️  Could not delete the dummy ingress 'nullplatform-autocreate-test-alb'; keeping ALB 'test-alb' registered"
+	[[ "$(cat "$CALLS")" != *"np provider"* ]]
+}
+
+@test "wait_for_alb: warns when the provider cannot be patched" {
+	mock_release
+	export NP_PATCH_FAILS=1
+
+	run bash -c 'source "$SCRIPT"'
+
+	assert_equal "$status" "1"
+	assert_contains "$output" "⚠️  Deleted the dummy ingress but could not remove 'test-alb' from the container-orchestration provider; remove it from additional_public_names / additional_private_names"
+}
+
+@test "wait_for_alb: timeout without autocreate releases nothing" {
+	mock_release
+	unset ALB_AUTOCREATED
+
+	run bash -c 'source "$SCRIPT"'
+
+	assert_equal "$status" "1"
+	assert_empty "$(cat "$CALLS")"
+}
+
+@test "wait_for_alb: timeout explain says what follows the release" {
+	mock_release
+	np_scope_step_begin() { :; }
+	np_scope_wait_heartbeat() { :; }
+	np_scope_step_timeout() { :; }
+	np_scope_explain() { echo "explain: $*"; }
+	export -f np_scope_step_begin np_scope_wait_heartbeat np_scope_step_timeout np_scope_explain
+
+	run bash -c 'source "$SCRIPT"'
+	assert_contains "$output" "--next The next scope creation autocreates a new ALB"
+
+	export KUBECTL_GET_FAILS=1
+	run bash -c 'source "$SCRIPT"'
+	assert_contains "$output" "--next Remove 'test-alb' from the provider's additional_*_names and delete ingress 'nullplatform-autocreate-test-alb'"
 }
