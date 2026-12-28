@@ -309,8 +309,9 @@ while true; do
     fi
 
     log debug "📡 Checking deployment status (attempt $iteration/$MAX_ITERATIONS)..."
-    deployment_status_read
-    case $? in
+    status_read_rc=0
+    deployment_status_read || status_read_rc=$?
+    case $status_read_rc in
         "$DS_CLI_ERROR")
             log error "   ❌ Failed to read deployment status"
             log error "📋 NP CLI error: $DEPLOYMENT_STATUS_ERROR"
@@ -331,8 +332,7 @@ while true; do
         fi
     fi
 
-    deployment_status=$(kubectl get deployment "$K8S_DEPLOYMENT_NAME" -n "$K8S_NAMESPACE" -o json 2>/dev/null)
-    if [ $? -ne 0 ]; then
+    if ! deployment_status=$(kubectl get deployment "$K8S_DEPLOYMENT_NAME" -n "$K8S_NAMESPACE" -o json 2>/dev/null); then
         log error "   ❌ Deployment '$K8S_DEPLOYMENT_NAME' not found in namespace '$K8S_NAMESPACE'"
         exit 1
     fi

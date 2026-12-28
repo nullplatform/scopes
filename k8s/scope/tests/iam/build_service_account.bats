@@ -843,3 +843,59 @@ gke_delete_setup() {
   assert_empty "$(cat "$NP_LOG" 2>/dev/null)"
   assert_equal "$(ls "$OUTPUT_DIR")" ""
 }
+
+@test "build_service_account: pod_identity creates the missing association of a role without tags" {
+  export IAM='{"ENABLED":"true","PREFIX":"test-prefix","MODE":"pod_identity"}'
+  _mock_aws_pod_identity ""
+  aws() {
+    echo "$*" >> "$AWS_LOG"
+    case "$*" in
+      *"iam get-role"*"Role.Tags"*) echo "null" ;;
+      *"iam get-role"*) echo "arn:aws:iam::000000000000:role/nullplatform/custom-scopes/test-prefix-test-scope-123" ;;
+      *"eks list-pod-identity-associations"*) echo "None" ;;
+      *"eks create-pod-identity-association"*) echo '{"association":{"associationId":"a-new"}}' ;;
+    esac
+  }
+  export -f aws
+
+  run bash -c 'true && { source "$SCRIPT"; } && echo NEXT_STEP'
+
+  assert_equal "$status" "0"
+  assert_contains "$(grep "eks create-pod-identity-association" "$AWS_LOG")" '--tags {}'
+}
+
+@test "build_service_account: an IAM value that is not a JSON object fails even where set -e is ignored" {
+  export IAM='{"ENABLED":'
+
+  run bash -c 'true && { source "$SCRIPT"; } && echo NEXT_STEP'
+
+  assert_equal "$status" "1"
+  assert_contains "$output" "❌ IAM is not a valid JSON object"
+  assert_contains "$output" "The IAM environment variable of the agent is not valid JSON"
+  assert_contains "$output" "Set IAM to a JSON object"
+  [[ "$output" != *NEXT_STEP* ]]
+}
+
+@test "build_service_account: a context that cannot be written fails even where set -e is ignored" {
+  export IAM='{"ENABLED":"false"}'
+  export CONTEXT='{"k8s_namespace":"test-ns","scope":{"id":"123"}}'
+  export OUTPUT_DIR="$OUTPUT_DIR/missing"
+
+  run bash -c 'true && { source "$SCRIPT"; } && echo NEXT_STEP'
+
+  assert_equal "$status" "1"
+  assert_contains "$output" "❌ Failed to write the service account context"
+  [[ "$output" != *NEXT_STEP* ]]
+}
+
+@test "build_service_account: IAM null builds the scope's own service account without a role" {
+  export IAM='null'
+  export CONTEXT='{"k8s_namespace":"test-ns","scope":{"id":"123"}}'
+  aws() { echo "aws must not be called" >&2; return 1; }
+  export -f aws
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "IAM is not enabled, building service account 'nullplatform-scope-test-scope-123' without an IAM role"
+}

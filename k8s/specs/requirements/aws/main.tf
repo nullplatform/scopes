@@ -116,6 +116,13 @@ resource "aws_iam_policy" "nullplatform_elb_policy" {
               ]
             }
           }
+        },
+        {
+          "Effect" : "Allow",
+          "Action" : [
+            "elasticloadbalancing:AddTags"
+          ],
+          "Resource" : "arn:aws:elasticloadbalancing:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:loadbalancer/app/*"
         }
       ]
     }
