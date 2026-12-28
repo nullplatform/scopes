@@ -49,7 +49,7 @@ In addition to the permissions already required for capacity validation, the aut
 
 - `elasticloadbalancing:AddTags` — for the audit tags `wait_for_alb` applies once the ALB is active. Failure here is non-fatal (logged as a warning, the scope creation proceeds).
 
-**Kubernetes.** `list` on `ingresses` in all namespaces, to tell an in-flight ALB from a leftover one. Without it a leftover ALB keeps being picked.
+**Kubernetes.** `list` and `delete` on `ingresses` in all namespaces: `list` tells an in-flight ALB from a leftover one (without it a leftover ALB keeps being picked) and `delete` releases an ALB that never came up.
 
 ## Operational notes
 
@@ -67,8 +67,9 @@ In addition to the permissions already required for capacity validation, the aut
 | `np provider list` cannot find a container-orchestration provider for the NRN | Scope creation exits 1 with `❌ No container-orchestration provider found for NRN '<nrn>'`. |
 | `np provider patch` fails (no API token / no write access) | Scope creation exits 1 with `❌ Failed to patch container-orchestration provider with new ALB` + hint about `NP_TOKEN` / `NULLPLATFORM_API_KEY`. |
 | `gomplate` render of the dummy Ingress fails | Scope creation exits 1 with `❌ Failed to render ingress-dummy template`. |
-| ALB never reaches `active` within `ALB_AUTOCREATE_TIMEOUT_SECONDS` | Scope creation exits 1; check controller logs and AWS quota for ALBs in the region. |
-| AWS reports the ALB state as `failed` | Scope creation exits 1 immediately. |
+| ALB never reaches `active` within `ALB_AUTOCREATE_TIMEOUT_SECONDS` | Scope creation exits 1 and releases the ALB (below); check controller logs and AWS quota for ALBs in the region. |
+| AWS reports the ALB state as `failed` | Scope creation exits 1 immediately and releases the ALB (below). |
+| Releasing an ALB that failed or timed out | `wait_for_alb` deletes its dummy Ingress and removes its name from the provider, logging `🧹 Released autocreated ALB '<name>'`. It keeps both while another Ingress uses the ALB's group or the Ingresses cannot be listed; if a step fails it warns what is left to clean up by hand. |
 | The provider lists an ALB that does not exist in AWS and has no recent dummy Ingress | Skipped with `⚠️  ALB '<name>' is registered in the provider but does not exist in AWS and is not being provisioned`. To clean up, remove the name from `additional_public_names` / `additional_private_names` and delete the `nullplatform-autocreate-<name>` Ingress if present. |
 | `AddTags` call fails (no IAM permission) | Logged as `⚠️  Could not tag ALB '<name>' (audit only — provider registration already succeeded)`. The scope creation continues; the tags are documentation only. |
 
