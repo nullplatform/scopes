@@ -29,9 +29,7 @@ else
     log debug "📋 ALB reconciliation disabled, checking cluster events only"
 fi
 
-INGRESS_JSON=$(kubectl get ingress "$INGRESS_NAME" -n "$K8S_NAMESPACE" -o json 2>/dev/null)
-
-if [ $? -ne 0 ]; then
+if ! INGRESS_JSON=$(kubectl get ingress "$INGRESS_NAME" -n "$K8S_NAMESPACE" -o json 2>/dev/null); then
     log error "❌ Failed to get ingress $INGRESS_NAME"
     log error "💡 Possible causes:"
     log error "   - Ingress does not exist yet"
@@ -54,25 +52,21 @@ if [ -n "$ADDITIONAL_DOMAINS" ]; then
 fi
 
 if [ "$ALB_RECONCILIATION_ENABLED" = "true" ]; then
-    ALB_ARN=$(aws elbv2 describe-load-balancers \
+    if ! ALB_ARN=$(aws elbv2 describe-load-balancers \
             --names "$ALB_NAME" \
             --region "$REGION" \
             --query 'LoadBalancers[0].LoadBalancerArn' \
-            --output text 2>&1)
-
-    if [ $? -ne 0 ] || [ "$ALB_ARN" == "None" ] || [ -z "$ALB_ARN" ]; then
+            --output text 2>&1) || [ "$ALB_ARN" == "None" ] || [ -z "$ALB_ARN" ]; then
         log warn "⚠️  Could not find ALB: $ALB_NAME"
         return 1
     fi
 fi
 
 validate_alb_config() {
-    LISTENERS=$(aws elbv2 describe-listeners \
+    if ! LISTENERS=$(aws elbv2 describe-listeners \
         --load-balancer-arn "$ALB_ARN" \
         --region "$REGION" \
-        --output json 2>&1)
-
-    if [ $? -ne 0 ]; then
+        --output json 2>&1); then
         log warn "⚠️  Could not get listeners for ALB"
         return 1
     fi
@@ -110,12 +104,10 @@ validate_alb_config() {
         LISTENER_ARNS=$(echo "$LISTENERS" | jq -r '.Listeners[].ListenerArn')
 
         for listener_arn in $LISTENER_ARNS; do
-            RULES=$(aws elbv2 describe-rules \
+            if ! RULES=$(aws elbv2 describe-rules \
                 --listener-arn "$listener_arn" \
                 --region "$REGION" \
-                --output json 2>&1)
-
-            if [ $? -ne 0 ]; then
+                --output json 2>&1); then
                 continue
             fi
 

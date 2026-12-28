@@ -728,3 +728,90 @@ recording_aws() {
   assert_contains "$output" "📋 IAM mode is gke, skipping role creation"
   assert_empty "$(cat "$AWS_LOG" 2>/dev/null)"
 }
+
+@test "create_role: a policy that fails to attach deletes the role it created, with the policies attached before it" {
+  recording_aws
+  aws() {
+    echo "$*" >> "$AWS_LOG"
+    case "$*" in
+      *"sts get-caller-identity"*) echo "123456789012" ;;
+      *"eks describe-cluster"*) echo "https://oidc.eks.us-east-1.amazonaws.com/id/ABCDEF1234567890" ;;
+      *"iam create-role"*) echo '{"Role": {"Arn": "arn:aws:iam::123456789012:role/test-prefix-test-scope-123"}}' ;;
+      *"attach-role-policy"*"policy/Broken"*)
+        echo "An error occurred (NoSuchEntity)" >&2
+        return 1 ;;
+      *) return 0 ;;
+    esac
+  }
+  export -f aws
+  export IAM='{"ENABLED": "true", "PREFIX": "test-prefix", "ROLE": {"POLICIES": [
+    {"TYPE": "arn", "VALUE": "arn:aws:iam::aws:policy/ReadOnlyAccess"},
+    {"TYPE": "inline", "VALUE": "{\"Version\":\"2012-10-17\",\"Statement\":[]}"},
+    {"TYPE": "arn", "VALUE": "arn:aws:iam::aws:policy/Broken"}
+  ]}}'
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "1"
+  assert_contains "$output" "❌ Failed to attach managed policy: arn:aws:iam::aws:policy/Broken"
+  assert_contains "$(cat "$AWS_LOG")" "iam detach-role-policy --role-name test-prefix-test-scope-123 --policy-arn arn:aws:iam::aws:policy/ReadOnlyAccess"
+  assert_contains "$(cat "$AWS_LOG")" "iam delete-role-policy --role-name test-prefix-test-scope-123 --policy-name inline-policy-2"
+  assert_contains "$(cat "$AWS_LOG")" "iam delete-role --role-name test-prefix-test-scope-123"
+  assert_contains "$output" "Deleted IAM role 'test-prefix-test-scope-123'"
+}
+
+@test "create_role: an inline policy that fails deletes the role it created" {
+  recording_aws
+  aws() {
+    echo "$*" >> "$AWS_LOG"
+    case "$*" in
+      *"sts get-caller-identity"*) echo "123456789012" ;;
+      *"eks describe-cluster"*) echo "https://oidc.eks.us-east-1.amazonaws.com/id/ABCDEF1234567890" ;;
+      *"iam create-role"*) echo '{"Role": {"Arn": "arn:aws:iam::123456789012:role/test-prefix-test-scope-123"}}' ;;
+      *"put-role-policy"*)
+        echo "An error occurred (MalformedPolicyDocument)" >&2
+        return 1 ;;
+      *) return 0 ;;
+    esac
+  }
+  export -f aws
+  export IAM='{"ENABLED": "true", "PREFIX": "test-prefix", "ROLE": {"POLICIES": [
+    {"TYPE": "inline", "VALUE": "{}"}
+  ]}}'
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "1"
+  assert_contains "$(cat "$AWS_LOG")" "iam delete-role --role-name test-prefix-test-scope-123"
+  [[ "$(cat "$AWS_LOG")" != *"delete-role-policy"* ]] || false
+  [[ "$(cat "$AWS_LOG")" != *"detach-role-policy"* ]]
+}
+
+@test "create_role: a role that cannot be deleted after a failed policy says to delete it by hand" {
+  recording_aws
+  aws() {
+    echo "$*" >> "$AWS_LOG"
+    case "$*" in
+      *"sts get-caller-identity"*) echo "123456789012" ;;
+      *"eks describe-cluster"*) echo "https://oidc.eks.us-east-1.amazonaws.com/id/ABCDEF1234567890" ;;
+      *"iam create-role"*) echo '{"Role": {"Arn": "arn:aws:iam::123456789012:role/test-prefix-test-scope-123"}}' ;;
+      *"attach-role-policy"*)
+        echo "An error occurred (NoSuchEntity)" >&2
+        return 1 ;;
+      *"iam delete-role "*)
+        echo "An error occurred (AccessDenied)" >&2
+        return 1 ;;
+      *) return 0 ;;
+    esac
+  }
+  export -f aws
+  export IAM='{"ENABLED": "true", "PREFIX": "test-prefix", "ROLE": {"POLICIES": [
+    {"TYPE": "arn", "VALUE": "arn:aws:iam::aws:policy/Broken"}
+  ]}}'
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "1"
+  assert_contains "$output" "❌ Failed to delete IAM role 'test-prefix-test-scope-123': An error occurred (AccessDenied)"
+  assert_contains "$output" "aws iam delete-role --role-name test-prefix-test-scope-123"
+}

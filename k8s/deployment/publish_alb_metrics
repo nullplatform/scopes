@@ -31,25 +31,21 @@ if [ -z "$ALB_NAME" ] || [ "$ALB_NAME" = "null" ]; then
 fi
 
 # Resolve ALB ARN
-ALB_ARN=$(aws elbv2 describe-load-balancers \
+if ! ALB_ARN=$(aws elbv2 describe-load-balancers \
     --names "$ALB_NAME" \
     --region "$REGION" \
     --query 'LoadBalancers[0].LoadBalancerArn' \
-    --output text 2>/dev/null)
-
-if [ $? -ne 0 ] || [ "$ALB_ARN" = "None" ] || [ -z "$ALB_ARN" ]; then
+    --output text 2>/dev/null) || [ "$ALB_ARN" = "None" ] || [ -z "$ALB_ARN" ]; then
     log warn "⚠️ ALB metrics: could not find ALB [$ALB_NAME]"
     return 0
 fi
 
 # Count rules across all listeners
 TOTAL_RULES=0
-LISTENERS=$(aws elbv2 describe-listeners \
+if ! LISTENERS=$(aws elbv2 describe-listeners \
     --load-balancer-arn "$ALB_ARN" \
     --region "$REGION" \
-    --output json 2>/dev/null)
-
-if [ $? -ne 0 ]; then
+    --output json 2>/dev/null); then
     log warn "⚠️ ALB metrics: could not retrieve listeners"
     return 0
 fi
@@ -57,40 +53,34 @@ fi
 LISTENER_ARNS=$(echo "$LISTENERS" | jq -r '.Listeners[].ListenerArn')
 
 for listener_arn in $LISTENER_ARNS; do
-    RULES=$(aws elbv2 describe-rules \
+    if RULES=$(aws elbv2 describe-rules \
         --listener-arn "$listener_arn" \
         --region "$REGION" \
-        --output json 2>/dev/null)
-
-    if [ $? -eq 0 ]; then
+        --output json 2>/dev/null); then
         LISTENER_RULE_COUNT=$(echo "$RULES" | jq '[.Rules[] | select(.IsDefault != true)] | length')
         TOTAL_RULES=$((TOTAL_RULES + LISTENER_RULE_COUNT))
     fi
 done
 
 # Count target groups
-TARGET_GROUPS=$(aws elbv2 describe-target-groups \
+TG_COUNT=0
+if TARGET_GROUPS=$(aws elbv2 describe-target-groups \
     --load-balancer-arn "$ALB_ARN" \
     --region "$REGION" \
-    --output json 2>/dev/null)
-
-TG_COUNT=0
-if [ $? -eq 0 ]; then
+    --output json 2>/dev/null); then
     TG_COUNT=$(echo "$TARGET_GROUPS" | jq '.TargetGroups | length')
 fi
 
 # Publish metrics
 case "$ALB_METRICS_PUBLISH_TARGET" in
     cloudwatch)
-        aws cloudwatch put-metric-data \
+        if aws cloudwatch put-metric-data \
             --namespace "nullplatform/ApplicationELB" \
             --metric-data "[
                 {\"MetricName\":\"RuleCount\",\"Value\":$TOTAL_RULES,\"Unit\":\"Count\",\"Dimensions\":[{\"Name\":\"ALBName\",\"Value\":\"$ALB_NAME\"}]},
                 {\"MetricName\":\"TargetGroupCount\",\"Value\":$TG_COUNT,\"Unit\":\"Count\",\"Dimensions\":[{\"Name\":\"ALBName\",\"Value\":\"$ALB_NAME\"}]}
             ]" \
-            --region "$REGION" 2>/dev/null
-
-        if [ $? -eq 0 ]; then
+            --region "$REGION" 2>/dev/null; then
             log info "✅ ALB metrics published to CloudWatch (rules: $TOTAL_RULES, target_groups: $TG_COUNT)"
         else
             log error "❌ ALB metrics: failed to publish to CloudWatch"
@@ -98,7 +88,7 @@ case "$ALB_METRICS_PUBLISH_TARGET" in
         ;;
 
     datadog)
-        if [ -z "$DATADOG_API_KEY" ]; then
+        if [ -z "${DATADOG_API_KEY:-}" ]; then
             log warn "⚠️ ALB metrics: DATADOG_API_KEY not set"
             return 0
         fi
@@ -124,7 +114,7 @@ case "$ALB_METRICS_PUBLISH_TARGET" in
                         \"tags\": [\"alb_name:$ALB_NAME\", \"region:$REGION\"]
                     }
                 ]
-            }" 2>/dev/null)
+            }" 2>/dev/null) || true
 
         if [ "$RESPONSE" = "202" ]; then
             log info "✅ ALB metrics published to Datadog (rules: $TOTAL_RULES, target_groups: $TG_COUNT)"
