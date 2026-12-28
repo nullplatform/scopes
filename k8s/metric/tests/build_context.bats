@@ -351,3 +351,14 @@ run_with_context() {
   assert_equal "$status" 0
   assert_contains "$output" "METRIC_NAME=system.cpu_usage_percentage"
 }
+
+@test "the source resolves without PROMETHEUS_URL, DATADOG_API_KEY or METRIC set when an earlier step left set -u on" {
+  export NP_PROVIDERS="{\"results\":[$PROMETHEUS_PROVIDER]}"
+  export CONTEXT='{"arguments":{"scope_id":"1234","application_id":"42"}}'
+  unset METRIC
+
+  run bash -c "set -u && source \"$BUILD_CONTEXT\" && echo \"source=\$METRICS_SOURCE\""
+
+  [ "$status" -eq 0 ]
+  assert_contains "$output" "source=prometheus"
+}

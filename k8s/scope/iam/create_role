@@ -232,6 +232,25 @@ log info "   ✅ IAM role created successfully"
 
 rm "$TRUST_POLICY_PATH"
 
+ATTACHED_POLICY_ARNS=()
+PUT_POLICY_NAMES=()
+
+delete_created_role() {
+  local policy_arn policy_name delete_role_out
+  for policy_arn in ${ATTACHED_POLICY_ARNS[@]+"${ATTACHED_POLICY_ARNS[@]}"}; do
+    aws iam detach-role-policy --role-name "$ROLE_NAME" --policy-arn "$policy_arn" >/dev/null 2>&1 || true
+  done
+  for policy_name in ${PUT_POLICY_NAMES[@]+"${PUT_POLICY_NAMES[@]}"}; do
+    aws iam delete-role-policy --role-name "$ROLE_NAME" --policy-name "$policy_name" >/dev/null 2>&1 || true
+  done
+  if ! delete_role_out=$(aws iam delete-role --role-name "$ROLE_NAME" 2>&1); then
+    log error "   ❌ Failed to delete IAM role '$ROLE_NAME': ${delete_role_out}"
+    log error "   • Delete it by hand before retrying, or the next attempt keeps it without its policies: aws iam delete-role --role-name $ROLE_NAME"
+    return 1
+  fi
+  log warn "   ⚠️  Deleted IAM role '$ROLE_NAME' so the next attempt creates it again with all its policies"
+}
+
 POLICIES_COUNT=$(echo "$IAM" | jq '.ROLE.POLICIES | length // 0')
 for ((i=0; i<$POLICIES_COUNT; i++)); do
   POLICY_TYPE=$(echo "$IAM" | jq -r ".ROLE.POLICIES[$i].TYPE")
@@ -253,8 +272,10 @@ for ((i=0; i<$POLICIES_COUNT; i++)); do
       log error "   • Verify policy exists: aws iam get-policy --policy-arn $POLICY_VALUE"
       log error "   • Check IAM permissions for the agent role"
       log error ""
+      delete_created_role || true
       exit 1
     }
+    ATTACHED_POLICY_ARNS+=("$POLICY_VALUE")
     [[ -n "$ATTACH_POLICY_OUT" ]] && echo "$ATTACH_POLICY_OUT"
     log info "   ✅ Successfully attached managed policy: $POLICY_VALUE"
 
@@ -279,8 +300,10 @@ for ((i=0; i<$POLICIES_COUNT; i++)); do
       log error "   • Check IAM permissions for the agent role"
       log error ""
       rm -f "$TEMP_POLICY_FILE"
+      delete_created_role || true
       exit 1
     }
+    PUT_POLICY_NAMES+=("$POLICY_NAME")
     [[ -n "$PUT_POLICY_OUT" ]] && echo "$PUT_POLICY_OUT"
     log info "   ✅ Successfully attached inline policy: $POLICY_NAME"
 
