@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fix: a k8s deployment fails with a message when `IAM` is not a JSON object or the service account context cannot be written
 - Fix: the ingress reconciliation check reports a missing ingress, ALB or listeners when an override step left `set -e` on
 - Fix: k8s scope metrics no longer fail when an override step left `set -u` on and `PROMETHEUS_URL`, `DATADOG_API_KEY` or a metric argument is not set
+- Fix: publishing ALB metrics no longer fails the traffic switch when an AWS call fails or `DATADOG_API_KEY` is not set and an override step left `set -euo pipefail` on
+- Fix: waiting for a k8s deployment reports a failed status read or a missing deployment when an override step left `set -e` on
+- Fix: ALB metrics report the target group count when it can be read and zero when it cannot
+- Fix: the error for an invalid `IAM` value says how to fix it
 
 ## [1.25.0] - 2026-12-23
 - k8s scopes run as a Kubernetes service account of their own when `IAM.ENABLED` is off: `<IAM.PREFIX>-<scope id>`, the name IAM gives it, or `nullplatform-scope-<scope id>` without a prefix, with no IAM role and no annotation. The scope's create builds it and its delete removes it. A scope created before gets it on its next deployment, and its pods move to it from the namespace's `default` service account. The agent needs to create, patch and delete `serviceaccounts` in the scopes' namespaces. With `IAM.ENABLED` on nothing changes

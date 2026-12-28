@@ -871,6 +871,8 @@ gke_delete_setup() {
 
   assert_equal "$status" "1"
   assert_contains "$output" "❌ IAM is not a valid JSON object"
+  assert_contains "$output" "The IAM environment variable of the agent is not valid JSON"
+  assert_contains "$output" "Set IAM to a JSON object"
   [[ "$output" != *NEXT_STEP* ]]
 }
 
