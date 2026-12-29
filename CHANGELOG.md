@@ -9,7 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - k8s and scheduled task scopes can run with permissions only in namespaces labeled `nullplatform=true` (agent chart `scope: labeled`): the ServiceAccount creates its own RoleBinding the first time it works in a namespace, and lookups across namespaces read only the labeled ones. Without that setting nothing changes
 - k8s instance list fails when the pods can be listed neither across namespaces nor in the configured namespace, instead of returning an empty list
 - With `scope: labeled`, k8s deployments fail when the deploy lock namespace cannot be accessed, instead of running without the lock
+- Fix: scope workflow traces no longer lose their sub-steps (403) with an account-level agent API key; events carry the deployment's or scope's NRN
+
+## [1.25.1] - 2026-12-28
+- Fix: rolling back the first deployment of a k8s scope no longer fails after deleting it when an override step left `set -e` on
+- Fix: a k8s deployment that creates the scope's IAM role deletes it when a policy cannot be attached
+- Fix: the error for an invalid `IAM` value says how to fix it
+
+## [1.25.0] - 2026-12-23
+- k8s scopes run as a Kubernetes service account of their own when `IAM.ENABLED` is off: `<IAM.PREFIX>-<scope id>`, the name IAM gives it, or `nullplatform-scope-<scope id>` without a prefix, with no IAM role and no annotation. The scope's create builds it and its delete removes it. A scope created before gets it on its next deployment, and its pods move to it from the namespace's `default` service account. The agent needs to create, patch and delete `serviceaccounts` in the scopes' namespaces. With `IAM.ENABLED` on nothing changes
+- k8s scopes created before `IAM.ENABLED` was turned on get their IAM role and service account on their next deployment, and a failed role lookup says whether the agent lacks `iam:GetRole` or AWS could not be reached
+- k8s scopes with `IAM.MODE: pod_identity` recreate a missing pod identity association on their next deployment. The agent needs `eks:ListPodIdentityAssociations`
+
+## [1.24.0] - 2026-12-22
+- k8s scopes also read `traffic_proxy` (`nginx` or `istio`) from `traffic_manager.traffic_proxy` in the container-orchestration provider. `scope-configurations` takes precedence over it, and it takes precedence over the `TRAFFIC_PROXY` environment variable. Nothing changes while it is not set
+- Fix: a k8s deployment fails at once and names the cause when an ALB subnet runs out of IP addresses or an invalid ingress blocks its ALB group
 - k8s scope metrics pick their source from the organization's metrics provider: a Datadog provider (`credentials.api_key`) queries Datadog, a Prometheus one (`server.url`) queries Prometheus, from the same `scopes/containers` image. The `containers-datadog` image is no longer published: an agent that ran it pins `scopes/containers` with no `NP_OVERRIDES_PATH`. `datadog/` stays as a deprecated compatibility overlay that forces the Datadog source, so legacy channels passing `--overrides-path=.../datadog` keep working unchanged
+
+## [1.23.1] - 2026-12-21
+- The containers and scheduled-task images run on worker-bridge 2.0.10 with sqlite-libs 3.54.1-r1, and kube-logger and kubectl 1.37.4 built with Go 1.26.12 and golang.org/x/net 0.64.0
 
 ## [1.23.0] - 2026-12-15
 - Fix: deleting a k8s scope removes its Route53 record when it points to another load balancer, such as one replaced when the cluster was recreated. The delete used to fail reporting missing Route53 permissions. Route53 errors now show the AWS message

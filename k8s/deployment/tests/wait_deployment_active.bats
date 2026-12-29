@@ -182,6 +182,20 @@ teardown() {
   assert_contains "$output" "📋 NP CLI error:"
 }
 
+@test "wait_deployment_active: reports the NP CLI error when an earlier step left set -euo pipefail on" {
+  np() {
+    echo "Error connecting to API" >&2
+    return 1
+  }
+  export -f np
+
+  run bash -c 'set -euo pipefail && source "$0"' "$BATS_TEST_DIRNAME/../wait_deployment_active"
+
+  [ "$status" -eq 1 ]
+  assert_contains "$output" "❌ Failed to read deployment status"
+  assert_contains "$output" "📋 NP CLI error:"
+}
+
 @test "wait_deployment_active: fails when deployment status is null" {
   np() {
     echo '{"status":null}'
@@ -244,6 +258,25 @@ teardown() {
   export -f kubectl
 
   run bash "$BATS_TEST_DIRNAME/../wait_deployment_active"
+
+  [ "$status" -eq 1 ]
+  assert_contains "$output" "❌ Deployment 'd-scope-123-deploy-456' not found in namespace 'test-namespace'"
+}
+
+@test "wait_deployment_active: reports the missing K8s deployment when an earlier step left set -euo pipefail on" {
+  kubectl() {
+    case "$*" in
+      "get deployment -n test-namespace -l deployment_id=deploy-456 -o jsonpath={.items[*].metadata.name}")
+        echo "d-scope-123-deploy-456"
+        ;;
+      "get deployment"*"-o json"*)
+        return 1
+        ;;
+    esac
+  }
+  export -f kubectl
+
+  run bash -c 'set -euo pipefail && source "$0"' "$BATS_TEST_DIRNAME/../wait_deployment_active"
 
   [ "$status" -eq 1 ]
   assert_contains "$output" "❌ Deployment 'd-scope-123-deploy-456' not found in namespace 'test-namespace'"

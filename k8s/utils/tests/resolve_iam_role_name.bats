@@ -72,6 +72,47 @@ teardown() {
   assert_empty "$(cat "$KUBECTL_LOG")"
 }
 
+@test "resolve_iam_role_name: mode none without a prefix names the service account nullplatform-scope-<scope id>" {
+  aws() { echo "aws must not be called" >&2; return 1; }
+  export -f aws
+
+  resolve_iam_role_name "null" "42" "some-ns" "none"
+  assert_equal "$IAM_ROLE_NAME" "nullplatform-scope-42"
+
+  resolve_iam_role_name "" "42" "some-ns" "none"
+  assert_equal "$IAM_ROLE_NAME" "nullplatform-scope-42"
+  assert_empty "$(cat "$KUBECTL_LOG")"
+}
+
+@test "resolve_iam_role_name: mode none names the service account as IAM would with a plain prefix" {
+  resolve_iam_role_name "nullplatform-scopes" "123456" "payments" "irsa"
+  local with_iam="$IAM_ROLE_NAME"
+
+  resolve_iam_role_name "nullplatform-scopes" "123456" "payments" "none"
+
+  assert_equal "$IAM_ROLE_NAME" "nullplatform-scopes-123456"
+  assert_equal "$IAM_ROLE_NAME" "$with_iam"
+}
+
+@test "resolve_iam_role_name: mode none renders a pattern prefix as IAM would, looking nothing up" {
+  aws() { echo "aws must not be called" >&2; return 1; }
+  export -f aws
+
+  resolve_iam_role_name "{.account.slug}-{.namespace.slug}" "123456" "payments" "none"
+
+  assert_equal "$IAM_ROLE_NAME" "acme-payments-123456"
+  assert_empty "$(cat "$KUBECTL_LOG")"
+}
+
+@test "resolve_iam_role_name: mode none fails with a hint when the prefix cannot be rendered" {
+  run resolve_iam_role_name "{.account.slug | ascii}" "123456" "payments" "none"
+
+  [ "$status" -eq 1 ]
+  assert_contains "$output" "❌ Could not render the service account name from prefix '{.account.slug | ascii}'"
+  assert_contains "$output" "🔧 How to fix:"
+  assert_contains "$output" "   • Fix IAM.PREFIX; see k8s/docs/resource-naming.md"
+}
+
 @test "resolve_iam_role_name: a pattern prefix is rendered from the context" {
   resolve_iam_role_name "{.account.slug}-{.namespace.slug}" "123456" "payments"
 

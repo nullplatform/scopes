@@ -162,3 +162,13 @@ teardown() {
   assert_contains "$output" "✅ Cleaned up 1 orphaned deployment(s)"
 }
 
+
+@test "delete_cluster_objects: completes when nothing of the scope remains and an earlier step left set -euo pipefail on" {
+  export DEPLOYMENT="green"
+  export CONTEXT='{"scope": {}}'
+
+  run bash -c 'set -euo pipefail && source "$0"' "$BATS_TEST_DIRNAME/../delete_cluster_objects"
+
+  [ "$status" -eq 0 ]
+  assert_contains "$output" "✨ Cluster cleanup completed successfully"
+}

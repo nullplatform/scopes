@@ -39,6 +39,7 @@ spec:
         deployment_id: "789012"
       annotations:
     spec:
+      serviceAccountName: nullplatform-scope-123456
       containers:
         - name: http
           securityContext:

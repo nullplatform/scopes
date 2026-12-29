@@ -99,7 +99,8 @@ steps:
       - name: build service account
         type: script
         file: "$SERVICE_PATH/scope/iam/build_service_account"
-        trace: false
+        trace:
+          title: Build service account
         configuration:
           ACTION: create
         output:

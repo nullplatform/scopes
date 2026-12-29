@@ -90,7 +90,10 @@ steps:
   - name: ensure service account
     type: script
     file: "$SERVICE_PATH/deployment/ensure_service_account"
-    trace: false
+    trace:
+      title: Ensure service account
+      description: Applies the scope's service account, creating its IAM role when IAM was turned on after the scope was created.
+      group: setting-up
   - name: create deployment
     type: script
     file: "$SERVICE_PATH/deployment/build_deployment"

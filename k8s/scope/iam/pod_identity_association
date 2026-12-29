@@ -1,0 +1,30 @@
+#!/bin/bash
+
+if ! type -t create_pod_identity_association >/dev/null 2>&1; then
+  create_pod_identity_association() {
+    local namespace="$1" service_account="$2" role_arn="$3" tags="$4" role_path="$5" out
+
+    log debug "📝 Creating pod identity association for service account: $namespace/$service_account"
+    out=$(aws eks create-pod-identity-association \
+      --cluster-name "$CLUSTER_NAME" \
+      --namespace "$namespace" \
+      --service-account "$service_account" \
+      --role-arn "$role_arn" \
+      --tags "$tags" 2>&1) || {
+      log error "   ❌ Failed to create pod identity association for '$namespace/$service_account'${out:+: $out}"
+      log error ""
+      log error "💡 Possible causes:"
+      log error "   The association may already exist or the agent lacks eks:CreatePodIdentityAssociation or iam:PassRole"
+      log error ""
+      log error "🔧 How to fix:"
+      log error "   • Check existing associations: aws eks list-pod-identity-associations --cluster-name $CLUSTER_NAME --namespace $namespace"
+      log error "   • Verify the agent role can pass roles under $role_path"
+      log error ""
+      return 1
+    }
+    if [[ -n "$out" ]]; then
+      echo "$out"
+    fi
+    log info "   ✅ Pod identity association created successfully"
+  }
+fi
