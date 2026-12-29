@@ -1,16 +1,4 @@
 #!/bin/bash
-# IAM.MODE azure: the user-assigned managed identity behind the shared service
-# account np-<application id>-<environment>, and the federated credential that
-# lets that service account sign in as it (AKS workload identity).
-#
-# The managed identity has the service account's name and lives in
-# IAM.AZURE.RESOURCE_GROUP of IAM.AZURE.SUBSCRIPTION_ID. It carries the
-# application_id and environment tags, and one with that name is reused only
-# if both match. Each cluster that runs the application in the environment adds
-# its own federated credential, named after its OIDC issuer and the subject, so
-# several clusters never overwrite each other's credential.
-#
-# Sourceable. Requires: curl, jq, log, and the workflow's Azure identity.
 
 _AZURE_MI_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 source "$_AZURE_MI_DIR/../../utils/azure_arm"
@@ -18,8 +6,7 @@ source "$_AZURE_MI_DIR/../../utils/azure_arm"
 AZURE_MI_API_VERSION="2023-01-31"
 AZURE_MI_RESOURCE_GROUP_API_VERSION="2021-04-01"
 AZURE_MI_AUDIENCE="api://AzureADTokenExchange"
-# Azure refuses concurrent writes of federated credentials under one identity
-# (HTTP 409), which two scopes of an application created at once can cause.
+# Azure answers 409 to concurrent federated credential writes on one identity.
 AZURE_MI_CONFLICT_RETRIES="${AZURE_MI_CONFLICT_RETRIES:-5}"
 AZURE_MI_CONFLICT_DELAY="${AZURE_MI_CONFLICT_DELAY:-5}"
 
@@ -36,11 +23,7 @@ _azure_mi_fail() {
   log "$level" ""
 }
 
-# azure_mi_settings
-# Reads IAM.AZURE into AZURE_MI_SUBSCRIPTION_ID, AZURE_MI_RESOURCE_GROUP,
-# AZURE_MI_LOCATION (may be empty: the resource group's) and AZURE_MI_ISSUER.
-# The issuer defaults to the one of the workflow's own workload identity token,
-# which is the cluster's OIDC issuer.
+# Reads IAM.AZURE into AZURE_MI_SUBSCRIPTION_ID, AZURE_MI_RESOURCE_GROUP, AZURE_MI_LOCATION and AZURE_MI_ISSUER.
 azure_mi_settings() {
   local level="${1:-error}" iam="${IAM:-}"
   [[ -n "$iam" ]] || iam='{}'
@@ -72,9 +55,7 @@ azure_mi_path() {
     "$AZURE_MI_SUBSCRIPTION_ID" "$AZURE_MI_RESOURCE_GROUP" "$1"
 }
 
-# azure_mi_credential_name <issuer> <subject>
-# A federated credential name that is stable for the cluster and service
-# account, and different for another cluster: np-<24 hex of sha256>.
+# One federated credential per cluster and service account.
 azure_mi_credential_name() {
   local hash
   if command -v sha256sum >/dev/null 2>&1; then
@@ -92,16 +73,13 @@ _azure_mi_call_failed() {
     "Check that the agent can reach management.azure.com and that IAM.AZURE points to an existing resource group"
 }
 
-# _azure_mi_owned_by <identity json> <application id> <environment>
 _azure_mi_owned_by() {
   local tags
   tags=$(printf '%s' "$1" | jq -r '[.tags.application_id // "", .tags.environment // ""] | join(" ")')
   [[ "$tags" == "$2 $3" ]]
 }
 
-# azure_mi_ensure <name> <application id> <environment> <tags json>
-# Creates the managed identity, or reuses the one of the same application and
-# environment. Sets AZURE_MI_CLIENT_ID and AZURE_MI_PRINCIPAL_ID.
+# azure_mi_ensure <name> <application id> <environment> <tags json>: sets AZURE_MI_CLIENT_ID and AZURE_MI_PRINCIPAL_ID.
 azure_mi_ensure() {
   local name="$1" application_id="$2" environment="$3" tags="$4" path location body
 
@@ -147,7 +125,7 @@ azure_mi_ensure() {
   esac
 
   AZURE_MI_CLIENT_ID=$(printf '%s' "$AZURE_ARM_BODY" | jq -r '.properties.clientId // empty')
-  # shellcheck disable=SC2034  # for the callers: services grant roles to it
+  # shellcheck disable=SC2034  # read by the callers
   AZURE_MI_PRINCIPAL_ID=$(printf '%s' "$AZURE_ARM_BODY" | jq -r '.properties.principalId // empty')
   if [[ -z "$AZURE_MI_CLIENT_ID" ]]; then
     _azure_mi_fail error "Managed identity '$name' has no client id" \
@@ -157,8 +135,6 @@ azure_mi_ensure() {
 }
 
 # azure_mi_ensure_credential <name> <namespace>
-# Lets the service account <namespace>/<name> of this cluster sign in as the
-# managed identity <name>.
 azure_mi_ensure_credential() {
   local name="$1" namespace="$2" subject credential path body attempt=1
 
@@ -186,8 +162,7 @@ azure_mi_ensure_credential() {
   log info "   ✅ Managed identity '$name' trusts service account '$namespace/$name'"
 }
 
-# azure_mi_client_id <name>
-# Sets AZURE_MI_CLIENT_ID. Returns 2 when the identity does not exist.
+# azure_mi_client_id <name>: sets AZURE_MI_CLIENT_ID; returns 2 when the identity does not exist.
 azure_mi_client_id() {
   local name="$1"
 
@@ -205,10 +180,7 @@ azure_mi_client_id() {
   AZURE_MI_CLIENT_ID=$(printf '%s' "$AZURE_ARM_BODY" | jq -r '.properties.clientId // empty')
 }
 
-# azure_mi_delete <name> <namespace> <application id> <environment>
-# Removes this cluster's federated credential, then the managed identity once
-# no credential is left. Never fails: what cannot be deleted is kept with a
-# warning, as the service account is.
+# azure_mi_delete <name> <namespace> <application id> <environment>: never fails, keeps what it cannot delete.
 azure_mi_delete() {
   local name="$1" namespace="$2" application_id="$3" environment="$4" path credential remaining
 

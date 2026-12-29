@@ -50,6 +50,9 @@ spec:
         scope: "{{ .scope.slug }}"
         scope_id: "{{ .scope.id }}"
         deployment_id: "{{ .deployment.id }}"
+        {{- if and (has . "iam_mode") (eq .iam_mode "azure") }}
+        azure.workload.identity/use: "true"
+        {{- end }}
     {{- $global := index .k8s_modifiers "global" }}
         {{- if $global }}
           {{- $labels := index $global "labels" }}
@@ -216,6 +219,9 @@ spec:
             scope: "{{ .scope.slug }}"
             scope_id: "{{ .scope.id }}"
             deployment_id: "{{ .deployment.id }}"
+            {{- if and (has . "iam_mode") (eq .iam_mode "azure") }}
+            azure.workload.identity/use: "true"
+            {{- end }}
         {{- $global := index .k8s_modifiers "global" }}
             {{- if $global }}
               {{- $labels := index $global "labels" }}

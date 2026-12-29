@@ -1,25 +1,12 @@
 #!/bin/bash
-# Sourceable helpers for Azure Resource Manager requests made with the
-# workflow's Azure identity: the projected workload identity token, or the
-# client secret (see azure_grant_args in utils/azure_identity_lib). The worker
-# image has no az CLI, so requests go through curl.
-#
-# The access token never reaches curl's argv: it is handed over as a curl
-# config read from stdin.
-#
-# Requires: curl, jq, AZURE_TENANT_ID and AZURE_CLIENT_ID.
 
 _AZURE_ARM_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
-if [[ "$(type -t azure_grant_args 2>/dev/null)" != "function" ]]; then
-  source "$_AZURE_ARM_DIR/azure_identity_lib"
-fi
+source "$_AZURE_ARM_DIR/azure_identity_lib"
 
 AZURE_ARM_ENDPOINT="${AZURE_ARM_ENDPOINT:-https://management.azure.com}"
 AZURE_LOGIN_ENDPOINT="${AZURE_LOGIN_ENDPOINT:-https://login.microsoftonline.com}"
 
-# azure_arm_token
-# Sets AZURE_ARM_TOKEN, once per process. Returns 1 and sets AZURE_ARM_ERROR
-# when no token can be had.
+# Sets AZURE_ARM_TOKEN, or AZURE_ARM_ERROR and returns 1.
 azure_arm_token() {
   local response http_code
 
@@ -48,10 +35,7 @@ azure_arm_token() {
   fi
 }
 
-# azure_arm_call <method> <path> [json body]
-# Sends one request to $AZURE_ARM_ENDPOINT<path> and sets AZURE_ARM_STATUS (the
-# HTTP code) and AZURE_ARM_BODY. Returns 1 only when the request could not be
-# made at all; AZURE_ARM_ERROR then says why. Any HTTP code returns 0.
+# azure_arm_call <method> <path> [json body]: sets AZURE_ARM_STATUS and AZURE_ARM_BODY.
 azure_arm_call() {
   local method="$1" path="$2" body="${3:-}" response
   local args=(--http1.1 -s -w '\n%{http_code}' -X "$method" -K -)
@@ -73,9 +57,6 @@ azure_arm_call() {
   AZURE_ARM_BODY="${response%$'\n'*}"
 }
 
-# azure_arm_error_message
-# Echoes the error message of the last response (AZURE_ARM_BODY), or its HTTP
-# code when the body carries none.
 azure_arm_error_message() {
   local message
   message=$(printf '%s' "${AZURE_ARM_BODY:-}" |

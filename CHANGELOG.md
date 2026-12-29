@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 - Fix: scope workflow traces no longer lose their sub-steps (403) with an account-level agent API key; events carry the deployment's or scope's NRN
+- k8s scopes can give applications an Azure identity on AKS with `IAM.MODE: azure`. The agent needs `Managed Identity Contributor` on the identities' resource group
 
 ## [1.25.1] - 2026-12-28
 - Fix: rolling back the first deployment of a k8s scope no longer fails after deleting it when an override step left `set -e` on
@@ -22,7 +23,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - k8s scopes also read `traffic_proxy` (`nginx` or `istio`) from `traffic_manager.traffic_proxy` in the container-orchestration provider. `scope-configurations` takes precedence over it, and it takes precedence over the `TRAFFIC_PROXY` environment variable. Nothing changes while it is not set
 - Fix: a k8s deployment fails at once and names the cause when an ALB subnet runs out of IP addresses or an invalid ingress blocks its ALB group
 - k8s scope metrics pick their source from the organization's metrics provider: a Datadog provider (`credentials.api_key`) queries Datadog, a Prometheus one (`server.url`) queries Prometheus, from the same `scopes/containers` image. The `containers-datadog` image is no longer published: an agent that ran it pins `scopes/containers` with no `NP_OVERRIDES_PATH`. `datadog/` stays as a deprecated compatibility overlay that forces the Datadog source, so legacy channels passing `--overrides-path=.../datadog` keep working unchanged
-- k8s scopes can give the applications an Azure identity on AKS with `IAM.MODE: azure`. The scopes of an application in an environment share the `gke` service account `np-<application id>-<environment>`, and each one gets a user-assigned managed identity of the same name in `IAM.AZURE.RESOURCE_GROUP` of `IAM.AZURE.SUBSCRIPTION_ID`, trusted through a federated credential of the cluster's OIDC issuer. The service account is annotated with the identity's client id and the pods are labelled `azure.workload.identity/use`, so the Azure SDKs sign in as it with no configuration, and services can grant Azure roles to the identity. Deleting the last scope of the application in the environment deletes the identity once no other cluster's credential is left. The agent needs `Managed Identity Contributor` on the resource group
 
 ## [1.23.1] - 2026-12-21
 - The containers and scheduled-task images run on worker-bridge 2.0.10 with sqlite-libs 3.54.1-r1, and kube-logger and kubectl 1.37.4 built with Go 1.26.12 and golang.org/x/net 0.64.0

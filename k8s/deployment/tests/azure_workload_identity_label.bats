@@ -1,14 +1,12 @@
 #!/usr/bin/env bats
 # =============================================================================
-# With IAM.MODE azure the pods carry azure.workload.identity/use, so the AKS
-# workload identity webhook gives them the service account's Azure identity.
+# Unit tests for the azure.workload.identity/use pod label (IAM.MODE azure)
 # =============================================================================
 
 setup() {
   export PROJECT_ROOT="$(cd "$BATS_TEST_DIRNAME/../../.." && pwd)"
   source "$PROJECT_ROOT/testing/assertions.sh"
   export DEPLOYMENT="$PROJECT_ROOT/k8s/deployment/templates/deployment.yaml.tpl"
-  # The deployment context of the traffic proxy shape tests.
   eval "$(awk '/^_context\(\) \{/ {p = 1} p {print} p && /^CTXEOF$/ {e = 1} e && /^}$/ {exit}' \
     "$BATS_TEST_DIRNAME/traffic_proxy_shape.bats")"
 }

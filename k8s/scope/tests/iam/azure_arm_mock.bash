@@ -1,16 +1,5 @@
 #!/bin/bash
-# Mock of curl for the Azure token endpoint and Azure Resource Manager, for the
-# IAM.MODE azure tests.
-#
-#   azure_mock_setup                       call from setup()
-#   azure_mock_route METHOD REGEX STATUS [BODY] [once]
-#                                          answer requests whose ARM path matches
-#                                          REGEX; the first matching route wins,
-#                                          and a route marked once is used once
-#   azure_mock_calls                       the ARM requests made, one per line:
-#                                          "METHOD PATH BODY"
-#
-# A request no route matches gets a 404. The token endpoint always answers.
+# curl mock for Azure Resource Manager: azure_mock_route METHOD REGEX STATUS [BODY] [once]; unmatched requests get 404.
 
 azure_mock_setup() {
   export AZURE_MOCK_DIR="$BATS_TEST_TMPDIR/azure-mock"
@@ -23,7 +12,6 @@ azure_mock_setup() {
   export AZURE_CLIENT_SECRET=""
   export AZURE_MOCK_ISSUER="https://oidc.example.com/cluster-0/"
 
-  # A workload identity token whose claims carry the cluster's issuer.
   local claims
   claims=$(printf '{"iss":"%s","sub":"system:serviceaccount:nullplatform-tools:nullplatform-agent"}' "$AZURE_MOCK_ISSUER" |
     base64 | tr -d '=\n' | tr '/+' '_-')

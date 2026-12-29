@@ -1,8 +1,6 @@
 #!/usr/bin/env bats
 # =============================================================================
-# Unit tests for IAM.MODE azure: the managed identity and federated credential
-# behind the shared service account np-<application id>-<environment>
-# (create_role, build_service_account, delete_role, ensure_service_account)
+# Unit tests for IAM.MODE azure - managed identity and federated credential
 # =============================================================================
 
 setup() {
