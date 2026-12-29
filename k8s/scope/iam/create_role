@@ -2,8 +2,9 @@
 
 set -euo pipefail
 
-source "$(dirname "${BASH_SOURCE[0]}")/../../utils/resolve_iam_role_name"
-source "$(dirname "${BASH_SOURCE[0]}")/pod_identity_association"
+IAM_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$IAM_SCRIPT_DIR/../../utils/resolve_iam_role_name"
+source "$IAM_SCRIPT_DIR/pod_identity_association"
 
 IAM=${IAM-"{}"}
 
@@ -15,17 +16,22 @@ if [[ "$IAM_ENABLED" == "false" || "$IAM_ENABLED" == "null" ]]; then
 fi
 
 IAM_MODE=$(echo "$IAM" | jq -r 'if has("MODE") then .MODE else "irsa" end')
-if [[ "$IAM_MODE" != "irsa" && "$IAM_MODE" != "pod_identity" && "$IAM_MODE" != "gke" ]]; then
+if [[ "$IAM_MODE" != "irsa" && "$IAM_MODE" != "pod_identity" && "$IAM_MODE" != "gke" && "$IAM_MODE" != "azure" ]]; then
   log error "   ❌ Invalid IAM mode '$IAM_MODE'"
   log error ""
   log error "🔧 How to fix:"
-  log error "   • Set IAM.MODE to irsa, pod_identity or gke, or remove it to use irsa"
+  log error "   • Set IAM.MODE to irsa, pod_identity, gke or azure, or remove it to use irsa"
   log error ""
   exit 1
 fi
 
 if [[ "$IAM_MODE" == "gke" ]]; then
   log debug "📋 IAM mode is gke, skipping role creation: grant roles to the service account through Workload Identity"
+  return
+fi
+
+if [[ "$IAM_MODE" == "azure" ]]; then
+  source "$IAM_SCRIPT_DIR/create_azure_role"
   return
 fi
 

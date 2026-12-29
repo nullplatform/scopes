@@ -2,6 +2,7 @@
 
 set -euo pipefail
 
+IAM_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 IAM=${IAM-"{}"}
 
@@ -15,6 +16,11 @@ fi
 if [[ "$(echo "$IAM" | jq -r '.MODE // "irsa"')" == "gke" ]]; then
   log debug "📋 IAM mode is gke, skipping role deletion"
   return
+fi
+
+if [[ "$(echo "$IAM" | jq -r '.MODE // "irsa"')" == "azure" ]]; then
+  source "$IAM_SCRIPT_DIR/delete_azure_role"
+  return 0
 fi
 
 log debug "🔍 Looking for IAM role: $SERVICE_ACCOUNT_NAME"

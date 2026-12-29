@@ -1,0 +1,65 @@
+#!/bin/bash
+
+_AZURE_ARM_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
+source "$_AZURE_ARM_DIR/azure_identity_lib"
+
+AZURE_ARM_ENDPOINT="${AZURE_ARM_ENDPOINT:-https://management.azure.com}"
+AZURE_LOGIN_ENDPOINT="${AZURE_LOGIN_ENDPOINT:-https://login.microsoftonline.com}"
+
+# Sets AZURE_ARM_TOKEN, or AZURE_ARM_ERROR and returns 1.
+azure_arm_token() {
+  local response http_code
+
+  [ -n "${AZURE_ARM_TOKEN:-}" ] && return 0
+
+  azure_grant_args
+  response=$(curl --http1.1 -s -w '\n%{http_code}' -X POST \
+    "$AZURE_LOGIN_ENDPOINT/${AZURE_TENANT_ID:-}/oauth2/v2.0/token" \
+    -H "Content-Type: application/x-www-form-urlencoded" \
+    -d "client_id=${AZURE_CLIENT_ID:-}" \
+    "${AZURE_GRANT_ARGS[@]}" \
+    -d "scope=https://management.azure.com/.default" \
+    -d "grant_type=client_credentials" 2>&1) || {
+    AZURE_ARM_ERROR="the token request to $AZURE_LOGIN_ENDPOINT failed: ${response//$'\n'/ }"
+    return 1
+  }
+
+  http_code="${response##*$'\n'}"
+  response="${response%$'\n'*}"
+  AZURE_ARM_TOKEN=$(printf '%s' "$response" | jq -r '.access_token // empty' 2>/dev/null || true)
+  if [ "$http_code" != "200" ] || [ -z "$AZURE_ARM_TOKEN" ]; then
+    AZURE_ARM_TOKEN=""
+    AZURE_ARM_ERROR="the token request returned HTTP $http_code: $(printf '%s' "$response" |
+      jq -r '.error_description // .error // empty' 2>/dev/null | head -1 || true)"
+    return 1
+  fi
+}
+
+# azure_arm_call <method> <path> [json body]: sets AZURE_ARM_STATUS and AZURE_ARM_BODY.
+azure_arm_call() {
+  local method="$1" path="$2" body="${3:-}" response
+  local args=(--http1.1 -s -w '\n%{http_code}' -X "$method" -K -)
+
+  azure_arm_token || return 1
+
+  if [ -n "$body" ]; then
+    args+=(-H "Content-Type: application/json" --data-binary "$body")
+  fi
+
+  response=$(printf 'header = "Authorization: Bearer %s"\n' "$AZURE_ARM_TOKEN" |
+    curl "${args[@]}" "$AZURE_ARM_ENDPOINT$path" 2>&1) || {
+    # shellcheck disable=SC2034  # read by the callers
+    AZURE_ARM_ERROR="$method $path failed: ${response//$'\n'/ }"
+    return 1
+  }
+
+  AZURE_ARM_STATUS="${response##*$'\n'}"
+  AZURE_ARM_BODY="${response%$'\n'*}"
+}
+
+azure_arm_error_message() {
+  local message
+  message=$(printf '%s' "${AZURE_ARM_BODY:-}" |
+    jq -r '.error.message // .error.code // .message // empty' 2>/dev/null | head -1 || true)
+  printf '%s' "${message:-HTTP ${AZURE_ARM_STATUS:-unknown}}"
+}

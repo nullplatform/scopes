@@ -265,3 +265,56 @@ _assert_names() {
   local deploy_file="$OUTPUT_DIR/deployment-scope-123-deploy-456.yaml"
   assert_contains "$(cat "$deploy_file")" "activeDeadlineSeconds: 120"
 }
+
+# =============================================================================
+# IAM.MODE azure — the pods carry the AKS workload identity label
+# =============================================================================
+@test "build_deployment: IAM.MODE azure labels the CronJob pods for workload identity" {
+  unset -f gomplate
+
+  export CONTEXT="$(_render_context | jq '. + {iam_mode: "azure", service_account_name: "np-app1-dev"}')"
+
+  run bash "$BATS_TEST_DIRNAME/../build_deployment"
+  [ "$status" -eq 0 ]
+
+  local deploy_file="$OUTPUT_DIR/deployment-scope-123-deploy-456.yaml"
+  assert_contains "$(cat "$deploy_file")" "kind: CronJob"
+  # Only in the pod template's labels (jobTemplate.spec.template.metadata).
+  [ "$(grep -c 'azure.workload.identity/use' "$deploy_file")" -eq 1 ]
+  grep -q '^            azure.workload.identity/use: "true"$' "$deploy_file"
+  assert_contains "$(cat "$deploy_file")" "serviceAccountName: np-app1-dev"
+}
+
+@test "build_deployment: IAM.MODE azure labels the run-once Job pods for workload identity" {
+  unset -f gomplate
+
+  export CONTEXT="$(_render_context | jq '.scope.capabilities.cron = "run-once" | . + {iam_mode: "azure", service_account_name: "np-app1-dev"}')"
+
+  run bash "$BATS_TEST_DIRNAME/../build_deployment"
+  [ "$status" -eq 0 ]
+
+  local deploy_file="$OUTPUT_DIR/deployment-scope-123-deploy-456.yaml"
+  assert_contains "$(cat "$deploy_file")" "kind: Job"
+  # Only in the pod template's labels (spec.template.metadata).
+  [ "$(grep -c 'azure.workload.identity/use' "$deploy_file")" -eq 1 ]
+  grep -q '^        azure.workload.identity/use: "true"$' "$deploy_file"
+  assert_contains "$(cat "$deploy_file")" "serviceAccountName: np-app1-dev"
+}
+
+@test "build_deployment: other IAM modes leave the Job and CronJob pods without the azure label" {
+  unset -f gomplate
+
+  local deploy_file="$OUTPUT_DIR/deployment-scope-123-deploy-456.yaml"
+  for cron in "*/5 * * * *" "run-once"; do
+    for mode in irsa pod_identity gke ""; do
+      export CONTEXT="$(_render_context | jq --arg cron "$cron" --arg mode "$mode" '.scope.capabilities.cron = $cron | . + {iam_mode: $mode}')"
+
+      run bash "$BATS_TEST_DIRNAME/../build_deployment"
+      [ "$status" -eq 0 ]
+      if grep -q 'azure.workload.identity/use' "$deploy_file"; then
+        echo "IAM.MODE '$mode' with cron '$cron' rendered the azure workload identity label"
+        return 1
+      fi
+    done
+  done
+}
