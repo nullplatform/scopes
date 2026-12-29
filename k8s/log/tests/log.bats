@@ -23,8 +23,10 @@ setup() {
   # The script reads the namespace helpers from SERVICE_PATH
   ln -s "$PROJECT_ROOT/k8s/utils" "$STUB_ROOT/utils"
   ln -s "$PROJECT_ROOT/k8s/naming" "$STUB_ROOT/naming"
+  ln -s "$PROJECT_ROOT/k8s/logging" "$STUB_ROOT/logging"
 
   unset NAMESPACE_OVERRIDE FILTER_PATTERN NEXT_PAGE_TOKEN DEPLOYMENT_ID INSTANCE_ID LIMIT
+  unset NP_RBAC_CLUSTER_ROLE NP_RBAC_SUBJECT
 
   # No cluster: the pod lookup finds nothing and the namespace falls back
   kubectl() { return 1; }
@@ -226,4 +228,43 @@ mock_scope_lookup() {
   [ "$status" -eq 0 ]
   assert_contains "$output" "could not check whether scope 2075362883 runs in this cluster"
   assert_contains "$output" "--scope-id 2075362883"
+}
+
+# =============================================================================
+# Permissions only in namespaces labeled nullplatform=true
+# =============================================================================
+labeled_access() {
+  export NP_RBAC_CLUSTER_ROLE=scopes-role NP_RBAC_SUBJECT=agents:worker
+  np() {
+    [ -z "${MOCK_NP_ERROR:-}" ] || { echo "$MOCK_NP_ERROR" >&2; return 1; }
+    echo '{"scope": {"id": "2075362883", "nrn": "organization=1:scope=2075362883"},
+      "providers": {"container-orchestration": {"cluster": {"namespace": "team-a"}}}}'
+  }
+  export -f np
+  kubectl() {
+    case "$*" in
+      "auth can-i list secrets -n team-a") return 0 ;;
+      *) echo "unexpected kubectl $*" >&2; return 1 ;;
+    esac
+  }
+  export -f kubectl
+}
+
+@test "log: with permissions only in labeled namespaces, reads the logs of the scope's namespace" {
+  labeled_access
+
+  run bash "$LOG_SCRIPT"
+  [ "$status" -eq 0 ]
+  assert_contains "$output" "--namespace team-a --application-id 26611171 --scope-id 2075362883"
+  [[ "$output" != *"unexpected kubectl"* ]]
+}
+
+@test "log: with permissions only in labeled namespaces, fails when the scope's namespace cannot be resolved" {
+  labeled_access
+  export MOCK_NP_ERROR="unauthorized"
+
+  run bash "$LOG_SCRIPT"
+  [ "$status" -eq 1 ]
+  assert_contains "$output" "Could not read scope 2075362883 from nullplatform to resolve its namespace"
+  [[ "$output" != *"--scope-id"* ]]
 }

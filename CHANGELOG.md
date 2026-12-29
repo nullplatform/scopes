@@ -6,8 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
-- k8s and scheduled task scopes can run with permissions only in namespaces labeled `nullplatform=true` (agent chart `scope: labeled`): the ServiceAccount creates its own RoleBinding the first time it works in a namespace, and lookups across namespaces read only the labeled ones. Without that setting nothing changes
-- k8s instance list fails when the pods can be listed neither across namespaces nor in the configured namespace, instead of returning an empty list
+- k8s and scheduled task scopes can run with permissions only in namespaces labeled `nullplatform=true` (agent chart `scope: labeled`): the ServiceAccount creates its own RoleBinding the first time it works in a namespace. Nothing is looked up across namespaces: a scope runs in its configured namespace, and logs and the instance list resolve it from the scope's configuration in nullplatform. Without that setting nothing changes
 - With `scope: labeled`, k8s deployments fail when the deploy lock namespace cannot be accessed, instead of running without the lock
 - Fix: scope workflow traces no longer lose their sub-steps (403) with an account-level agent API key; events carry the deployment's or scope's NRN
 

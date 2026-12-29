@@ -26,6 +26,7 @@ setup() {
 
   export NP_EXECUTED_CMD=""
   export NP_HELP_SUPPORTS_NO_PARAMS="true"
+  unset NP_RBAC_CLUSTER_ROLE
 }
 
 teardown() {
@@ -489,7 +490,8 @@ deployment_lock_namespace() { echo apps; }
 deployment_lock_try_acquire() { echo "lock acquired"; return 0; }
 L
   echo 'ensure_k8s_namespace_access() { return 1; }' > "$SERVICE_PATH/utils/ensure_namespace_access"
-  export SERVICE_ACTION="start-initial"
+  echo 'log() { shift; echo "$*" >&2; }' > "$SERVICE_PATH/logging"
+  export SERVICE_ACTION="start-initial" NP_RBAC_CLUSTER_ROLE="scopes-role"
   run bash "$PROJECT_ROOT/service/deployment/entrypoint"
   [ "$status" -ne 0 ]
   [[ "$output" == *"No access to namespace apps"* ]]
@@ -509,7 +511,25 @@ deployment_lock_try_acquire() { echo "lock acquired"; return 0; }
 deployment_lock_release() { :; }
 L
   echo 'ensure_k8s_namespace_access() { return 0; }' > "$SERVICE_PATH/utils/ensure_namespace_access"
+  touch "$SERVICE_PATH/logging"
+  export SERVICE_ACTION="start-initial" NP_RBAC_CLUSTER_ROLE="scopes-role"
+  run bash "$PROJECT_ROOT/service/deployment/entrypoint"
+  [[ "$output" == *"lock acquired"* ]]
+}
+
+@test "deployment entrypoint: takes the deploy lock without checking access when permissions are cluster-wide" {
+  mock_np
+  kubectl() { return 0; }
+  export -f kubectl
+  cat > "$SERVICE_PATH/deployment/deployment_lock" <<'L'
+deployment_lock_applies() { return 0; }
+deployment_lock_namespace() { echo apps; }
+deployment_lock_try_acquire() { echo "lock acquired"; return 0; }
+deployment_lock_release() { :; }
+L
+  unset NP_RBAC_CLUSTER_ROLE
   export SERVICE_ACTION="start-initial"
   run bash "$PROJECT_ROOT/service/deployment/entrypoint"
   [[ "$output" == *"lock acquired"* ]]
+  [[ "$output" != *"No such file"* ]]
 }

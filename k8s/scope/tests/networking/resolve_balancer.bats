@@ -10,8 +10,6 @@ setup() {
   export -f log
   source "$PROJECT_ROOT/k8s/utils/get_config_value"
   export -f get_config_value
-  source "$PROJECT_ROOT/k8s/utils/list_objects"
-  export -f k8s_list_objects
 
   export SCRIPT="$PROJECT_ROOT/k8s/scope/networking/resolve_balancer"
   export REGION="us-east-1"
@@ -64,7 +62,7 @@ teardown() {
   unset -f aws
   unset -f kubectl
   unset -f log
-  unset -f get_config_value k8s_list_objects
+  unset -f get_config_value
   rm -f "$MOCK_RULES_FILE" "$MOCK_KUBECTL_LOG"
   unset ALB_NAME
   unset ADDITIONAL_BALANCERS
@@ -746,6 +744,22 @@ STUB
   assert_contains "$(cat "$MOCK_KUBECTL_LOG")" "get ingress -A -l nullplatform-autocreate=true,alb_name=missing-alb -o json"
 }
 
+@test "resolve_balancer: checks the dummy ingress only in the scope's namespace when ingresses cannot be listed across namespaces" {
+  export INGRESS_VISIBILITY="internet-facing" NP_RBAC_CLUSTER_ROLE="scopes-role" K8S_NAMESPACE="team-a"
+  export CONTEXT=$(echo "$CONTEXT" | jq '
+    .providers["scope-configurations"].networking.additional_public_balancers = ["missing-alb"]
+  ')
+  mock_base_full_and_missing_alb
+  export MOCK_KUBECTL_LOG="$BATS_TEST_TMPDIR/kubectl.log"
+  kubectl() { echo "$*" >> "$MOCK_KUBECTL_LOG"; echo '{"items": []}'; }
+  export -f kubectl
+
+  run bash -c 'export LOG_LEVEL=debug; source "$SCRIPT"; echo "ALB_NAME=$ALB_NAME"'
+
+  assert_equal "$status" "0"
+  assert_contains "$(cat "$MOCK_KUBECTL_LOG")" "get ingress -n team-a -l nullplatform-autocreate=true,alb_name=missing-alb -o json"
+}
+
 @test "resolve_balancer: treats a missing ALB as in-flight when the dummy ingress check fails" {
   export INGRESS_VISIBILITY="internet-facing"
   export CONTEXT=$(echo "$CONTEXT" | jq '
@@ -1261,14 +1275,4 @@ STUB
   assert_equal "$status" "0"
   assert_contains "$output" "⚠️  Could not read the ingresses of scope test-scope-123: jq: parse error: Invalid numeric literal at line 1, column 4"
   assert_contains "$output" "ALB_NAME=co-balancer-public"
-}
-
-@test "resolve_balancer: finds a dummy ingress among the lists of several namespaces" {
-  k8s_list_objects() {
-    echo '{"items": []}'
-    echo "{\"items\": [{\"metadata\": {\"creationTimestamp\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}}]}"
-  }
-  source "$SCRIPT"
-  run alb_is_provisioning new-alb
-  assert_equal "$status" "0"
 }

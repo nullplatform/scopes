@@ -1,6 +1,6 @@
 #!/bin/bash
 
-source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../utils/list_objects"
+source "${SERVICE_PATH:-$(dirname "$0")/..}/utils/resolve_k8s_namespace"
 
 K8S_NAMESPACE="${NAMESPACE_OVERRIDE:-nullplatform}"
 LABEL_SELECTOR="nullplatform=true"
@@ -16,14 +16,17 @@ fi
 
 # Pods may run outside the configured namespace: list across namespaces,
 # falling back to the configured one when the agent cannot list cluster-wide
-# (no output with status 0 means no pods)
-if ! PODS=$(k8s_list_objects pods "$LABEL_SELECTOR" -o json 2>/dev/null) \
-  && ! PODS=$(kubectl get pods -n "$K8S_NAMESPACE" -l "$LABEL_SELECTOR" -o json); then
-  echo "Could not list the pods of selector $LABEL_SELECTOR" >&2
-  exit 1
+if k8s_labeled_access; then
+  k8s_read_namespace "$SCOPE_ID" "$LABEL_SELECTOR" "$K8S_NAMESPACE" || exit 1
+  if ! PODS=$(kubectl get pods -n "$K8S_READ_NAMESPACE" -l "$LABEL_SELECTOR" -o json); then
+    log error "❌ Could not list the pods of selector $LABEL_SELECTOR in namespace '$K8S_READ_NAMESPACE'"
+    exit 1
+  fi
+elif ! PODS=$(kubectl get pods -A -l "$LABEL_SELECTOR" -o json 2>/dev/null); then
+  PODS=$(kubectl get pods -n "$K8S_NAMESPACE" -l "$LABEL_SELECTOR" -o json)
 fi
 
-echo "$PODS" | jq -s '{items: (map(.items) | add // [])}' | jq --argjson limit "${LIMIT:-0}" '
+echo "$PODS" | jq --argjson limit "${LIMIT:-0}" '
 def application_entry($entries):
   ($entries // []) as $all
   | (first($all[] | select(.name == "application")) // $all[0] // {});

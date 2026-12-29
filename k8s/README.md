@@ -76,11 +76,15 @@ and `NP_RBAC_SUBJECT`; do not set them by hand. With them:
 - before using a namespace, `utils/ensure_namespace_access` creates the ServiceAccount's RoleBinding if it is missing and
   waits until it works. It fails with `NamespaceNotManaged` when the namespace lacks the label, a fixed
   `K8S_NAMESPACE` included, and with `NamespaceAccessDenied` when the cluster rejects the RoleBinding;
-- lookups across namespaces (`utils/list_objects`) read each labeled namespace instead of the whole cluster. A scope in a
-  namespace without the label is not found, so label the existing ones before turning it on.
+- nothing is looked up across namespaces. A scope runs in the configured namespace, or the one its pattern renders, so it
+  does not stay where it was when that setting changes: label the namespaces of the existing scopes before turning it
+  on, and keep their namespace setting;
+- logs and the instance list, which only receive ids, read the scope and its providers from nullplatform to resolve that
+  namespace. Without a scope id they read the default namespace;
+- the ALB autocreate check for an in-flight ALB only sees the scope's own namespace (see `docs/autocreate-alb.md`).
 
-Overrides that read or write another namespace must call `ensure_k8s_namespace_access <namespace>` first, and use
-`k8s_list_objects` instead of `kubectl get -A`.
+Overrides that read or write another namespace must call `ensure_k8s_namespace_access <namespace>` first, and cannot use
+`kubectl get -A`.
 
 The RoleBindings carry the label `nullplatform.com/namespace-access=true`. Removing the label `nullplatform=true` from
 a namespace does not remove its RoleBinding; to delete them all:

@@ -178,7 +178,6 @@ else
   fi
 fi
 
-# Just created, here or by an action running at the same time
 ensure_k8s_namespace_access "$K8S_NAMESPACE" || exit 1
 
 USE_ACCOUNT_SLUG=$(get_config_value \

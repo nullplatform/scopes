@@ -124,14 +124,6 @@ refute_create() { ! grep -q "^create" "$KUBECTL_LOG"; }
   assert_equal "$(cat "$FAILURE_LOG")" "NamespaceAccessTimeout"
 }
 
-@test "ensure_namespace_access: without the logging step, messages go to stderr" {
-  unset -f log np_scope_failure
-  MOCK_NAMESPACE="apps/"
-  run bash -c 'source "$1"; ensure_k8s_namespace_access apps 2>/dev/null' _ "$BATS_TEST_DIRNAME/../ensure_namespace_access"
-  assert_equal "$status" "1"
-  assert_equal "$output" ""
-}
-
 @test "ensure_namespace_access: kubectl warnings do not hide the label" {
   export MOCK_NAMESPACE_WARNING="E1218 memcache.go:265] couldn't get current server API group list"
   run ensure_k8s_namespace_access apps
