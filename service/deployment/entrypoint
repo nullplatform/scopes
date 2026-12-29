@@ -95,11 +95,11 @@ if command -v deployment_lock_applies >/dev/null 2>&1 && deployment_lock_applies
   export NP_DEPLOY_LOCK_HOLDER="${HOSTNAME:-worker}.$$.${RANDOM}${RANDOM}"
   NP_DEPLOY_LOCK_NAMESPACE="$(deployment_lock_namespace)"
   export NP_DEPLOY_LOCK_NAMESPACE
-  if [[ -n "${NP_RBAC_CLUSTER_ROLE:-}" ]]; then
+  # shellcheck source=/dev/null
+  source "$SERVICE_PATH/utils/ensure_namespace_access"
+  if k8s_labeled_access; then
     # shellcheck source=/dev/null
     source "$SERVICE_PATH/logging"
-    # shellcheck source=/dev/null
-    source "$SERVICE_PATH/utils/ensure_namespace_access"
     if ! ensure_k8s_namespace_access "$NP_DEPLOY_LOCK_NAMESPACE"; then
       log error "❌ No access to namespace $NP_DEPLOY_LOCK_NAMESPACE, where the deploy lock is kept (K8S_NAMESPACE or NP_DEPLOY_LOCK_NAMESPACE)"
       exit 1

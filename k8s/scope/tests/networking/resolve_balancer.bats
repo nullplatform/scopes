@@ -10,6 +10,9 @@ setup() {
   export -f log
   source "$PROJECT_ROOT/k8s/utils/get_config_value"
   export -f get_config_value
+  source "$PROJECT_ROOT/k8s/utils/ensure_namespace_access"
+  export -f k8s_labeled_access
+  unset NP_RBAC_CLUSTER_ROLE NP_RBAC_SUBJECT
 
   export SCRIPT="$PROJECT_ROOT/k8s/scope/networking/resolve_balancer"
   export REGION="us-east-1"
@@ -745,7 +748,7 @@ STUB
 }
 
 @test "resolve_balancer: checks the dummy ingress only in the scope's namespace when ingresses cannot be listed across namespaces" {
-  export INGRESS_VISIBILITY="internet-facing" NP_RBAC_CLUSTER_ROLE="scopes-role" K8S_NAMESPACE="team-a"
+  export INGRESS_VISIBILITY="internet-facing" NP_RBAC_CLUSTER_ROLE="scopes-role" NP_RBAC_SUBJECT="agents:worker" K8S_NAMESPACE="team-a"
   export CONTEXT=$(echo "$CONTEXT" | jq '
     .providers["scope-configurations"].networking.additional_public_balancers = ["missing-alb"]
   ')

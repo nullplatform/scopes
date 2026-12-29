@@ -120,8 +120,24 @@ refute_create() { ! grep -q "^create" "$KUBECTL_LOG"; }
   K8S_ACCESS_WAIT_SECONDS=5
   run ensure_k8s_namespace_access apps
   assert_equal "$status" "1"
-  assert_contains "$output" "No access to namespace 'apps' 5s after creating its RoleBinding"
+  assert_contains "$output" "No access to namespace 'apps' after waiting 5s for its RoleBinding"
   assert_equal "$(cat "$FAILURE_LOG")" "NamespaceAccessTimeout"
+}
+
+@test "ensure_namespace_access: waits less for a RoleBinding that already existed" {
+  MOCK_ACCESS="no"
+  MOCK_CREATE_ERROR='Error from server (AlreadyExists): rolebindings "scopes-role" already exists'
+  run ensure_k8s_namespace_access apps
+  assert_equal "$status" "1"
+  assert_contains "$output" "No access to namespace 'apps' after waiting 10s for its RoleBinding"
+  assert_equal "$(cat "$FAILURE_LOG")" "NamespaceAccessTimeout"
+}
+
+@test "ensure_namespace_access: waits the full time for a RoleBinding it created" {
+  MOCK_ACCESS="no"
+  run ensure_k8s_namespace_access apps
+  assert_equal "$status" "1"
+  assert_contains "$output" "No access to namespace 'apps' after waiting 60s for its RoleBinding"
 }
 
 @test "ensure_namespace_access: kubectl warnings do not hide the label" {

@@ -22,11 +22,13 @@ setup() {
   touch "$SERVICE_PATH/deployment/workflows/diagnose.yaml"
   touch "$SERVICE_PATH/deployment/workflows/kill_instance.yaml"
   cp "$PROJECT_ROOT/k8s/deployment/deployment_status" "$SERVICE_PATH/deployment/"
+  mkdir -p "$SERVICE_PATH/utils"
+  cp "$PROJECT_ROOT/k8s/utils/ensure_namespace_access" "$SERVICE_PATH/utils/"
   export DEPLOYMENT_STATUS_READ_RETRY_SECONDS=0
 
   export NP_EXECUTED_CMD=""
   export NP_HELP_SUPPORTS_NO_PARAMS="true"
-  unset NP_RBAC_CLUSTER_ROLE
+  unset NP_RBAC_CLUSTER_ROLE NP_RBAC_SUBJECT
 }
 
 teardown() {
@@ -483,15 +485,14 @@ lease_held_then_released() {
   mock_np
   kubectl() { return 0; }
   export -f kubectl
-  mkdir -p "$SERVICE_PATH/utils"
   cat > "$SERVICE_PATH/deployment/deployment_lock" <<'L'
 deployment_lock_applies() { return 0; }
 deployment_lock_namespace() { echo apps; }
 deployment_lock_try_acquire() { echo "lock acquired"; return 0; }
 L
-  echo 'ensure_k8s_namespace_access() { return 1; }' > "$SERVICE_PATH/utils/ensure_namespace_access"
+  echo 'ensure_k8s_namespace_access() { return 1; }' >> "$SERVICE_PATH/utils/ensure_namespace_access"
   echo 'log() { shift; echo "$*" >&2; }' > "$SERVICE_PATH/logging"
-  export SERVICE_ACTION="start-initial" NP_RBAC_CLUSTER_ROLE="scopes-role"
+  export SERVICE_ACTION="start-initial" NP_RBAC_CLUSTER_ROLE="scopes-role" NP_RBAC_SUBJECT="agents:worker"
   run bash "$PROJECT_ROOT/service/deployment/entrypoint"
   [ "$status" -ne 0 ]
   [[ "$output" == *"No access to namespace apps"* ]]
@@ -503,16 +504,15 @@ L
   mock_np
   kubectl() { return 0; }
   export -f kubectl
-  mkdir -p "$SERVICE_PATH/utils"
   cat > "$SERVICE_PATH/deployment/deployment_lock" <<'L'
 deployment_lock_applies() { return 0; }
 deployment_lock_namespace() { echo apps; }
 deployment_lock_try_acquire() { echo "lock acquired"; return 0; }
 deployment_lock_release() { :; }
 L
-  echo 'ensure_k8s_namespace_access() { return 0; }' > "$SERVICE_PATH/utils/ensure_namespace_access"
+  echo 'ensure_k8s_namespace_access() { return 0; }' >> "$SERVICE_PATH/utils/ensure_namespace_access"
   touch "$SERVICE_PATH/logging"
-  export SERVICE_ACTION="start-initial" NP_RBAC_CLUSTER_ROLE="scopes-role"
+  export SERVICE_ACTION="start-initial" NP_RBAC_CLUSTER_ROLE="scopes-role" NP_RBAC_SUBJECT="agents:worker"
   run bash "$PROJECT_ROOT/service/deployment/entrypoint"
   [[ "$output" == *"lock acquired"* ]]
 }
@@ -527,7 +527,7 @@ deployment_lock_namespace() { echo apps; }
 deployment_lock_try_acquire() { echo "lock acquired"; return 0; }
 deployment_lock_release() { :; }
 L
-  unset NP_RBAC_CLUSTER_ROLE
+  unset NP_RBAC_CLUSTER_ROLE NP_RBAC_SUBJECT
   export SERVICE_ACTION="start-initial"
   run bash "$PROJECT_ROOT/service/deployment/entrypoint"
   [[ "$output" == *"lock acquired"* ]]
