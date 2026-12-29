@@ -170,7 +170,7 @@ EOF
    - The private gateway is not installed (gateway.internal in the base chart)
 🔧 How to fix:
    - List the gateways in the cluster: kubectl get gateways -n gateways
-   - Fix the private gateway name, or disable gateway.service_to_service.enabled in the container-orchestration provider
+   - Fix the private gateway name, or disable gateway.service_to_service_enabled in the container-orchestration provider
 EOF
 )
   assert_equal "$output" "$expected"

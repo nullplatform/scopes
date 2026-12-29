@@ -33,7 +33,7 @@ The scope's private gateway, the one its private ingress uses, also for public s
 
 ## Configuration
 
-Only `gateway.service_to_service.enabled` in the container-orchestration provider (`"true"`/`"false"` or a JSON boolean, default `false`); env vars and scope-configurations are ignored. The providers-api must declare `gateway.service_to_service` in the container-orchestration specification (CLIEN-1247) or it drops the key.
+Only `gateway.service_to_service_enabled` in the container-orchestration provider (`"true"`/`"false"` or a JSON boolean, default `false`); env vars and scope-configurations are ignored. The providers-api must declare `gateway.service_to_service` in the container-orchestration specification (CLIEN-1247) or it drops the key.
 
 The name is `{app}-{scope}`, trimmed to 63 characters with no id appended; once created, it is kept even if the slugs change. The scope form's **ADVANCED → Cluster-local URL name** (`service_to_service_name`) overrides it; changing it renames the objects (the old ones go at finalize) and the deploy fails if another Service has that name.
 

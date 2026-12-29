@@ -5,12 +5,12 @@ NP_SERVICE_TO_SERVICE_LABEL="nullplatform.io/stable-service=true"
 resolve_service_to_service() {
   local enabled name
   enabled=$(get_config_value \
-    --provider '.providers["container-orchestration"].gateway.service_to_service.enabled' \
+    --provider '.providers["container-orchestration"].gateway.service_to_service_enabled' \
     --default "false"
   )
 
   if [ "$enabled" != "true" ]; then
-    log debug "🔍 Cluster-local URLs are off (gateway.service_to_service.enabled in the container-orchestration provider)" >&2
+    log debug "🔍 Cluster-local URLs are off (gateway.service_to_service_enabled in the container-orchestration provider)" >&2
     echo "$CONTEXT"
     return 0
   fi

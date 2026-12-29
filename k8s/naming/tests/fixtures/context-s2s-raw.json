@@ -110,9 +110,7 @@
         "private_name": "alb-private"
       },
       "gateway": {
-        "service_to_service": {
-          "enabled": true
-        }
+        "service_to_service_enabled": true
       }
     },
     "scope-configurations": {

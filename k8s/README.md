@@ -134,7 +134,7 @@ Configured only in the container-orchestration provider:
 
 | Property | Description |
 |----------|-------------|
-| `gateway.service_to_service.enabled` | Create the stable name (default `false`) |
+| `gateway.service_to_service_enabled` | Create the stable name (default `false`) |
 
 ### Deployment
 

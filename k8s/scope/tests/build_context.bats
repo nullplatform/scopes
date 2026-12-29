@@ -827,7 +827,7 @@ scope_runs_in() {
 }
 
 @test "build_context: service-to-service uses the private gateway, even for a public scope, and only <svc>.<ns>.svc.cluster.local" {
-  export CONTEXT=$(echo "$CONTEXT" | jq '.providers["container-orchestration"].gateway.service_to_service = {"enabled": true}')
+  export CONTEXT=$(echo "$CONTEXT" | jq '.providers["container-orchestration"].gateway.service_to_service_enabled = true')
 
   source "$SCRIPT"
 
@@ -836,7 +836,7 @@ scope_runs_in() {
 }
 
 @test "build_context: service-to-service on a public scope uses the private gateway the private ingress uses" {
-  export CONTEXT=$(echo "$CONTEXT" | jq '.providers["container-orchestration"].gateway.service_to_service = {"enabled": true}
+  export CONTEXT=$(echo "$CONTEXT" | jq '.providers["container-orchestration"].gateway.service_to_service_enabled = true
     | .providers["scope-configurations"].networking.gateway_private_name = "sc-gateway-private"')
 
   source "$SCRIPT"
@@ -846,7 +846,7 @@ scope_runs_in() {
 
 @test "build_context: service-to-service ignores the env vars and scope-configurations" {
   export SERVICE_TO_SERVICE_ENABLED=true
-  export CONTEXT=$(echo "$CONTEXT" | jq '.providers["scope-configurations"].networking.service_to_service = {"enabled": true}')
+  export CONTEXT=$(echo "$CONTEXT" | jq '.providers["scope-configurations"].networking.service_to_service_enabled = true')
 
   source "$SCRIPT"
 
@@ -857,7 +857,7 @@ scope_runs_in() {
 @test "build_context: service-to-service enabled accepts a boolean or a string" {
   local value base="$CONTEXT"
   for value in true '"true"'; do
-    export CONTEXT=$(echo "$base" | jq --argjson v "$value" '.providers["container-orchestration"].gateway.service_to_service = {"enabled": $v}')
+    export CONTEXT=$(echo "$base" | jq --argjson v "$value" '.providers["container-orchestration"].gateway.service_to_service_enabled = $v')
     source "$SCRIPT"
     assert_equal "$(echo "$CONTEXT" | jq -r '.service_to_service.enabled')" "true" || return 1
   done

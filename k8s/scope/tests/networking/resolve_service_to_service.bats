@@ -10,7 +10,7 @@ setup() {
   source "$PROJECT_ROOT/k8s/scope/networking/resolve_service_to_service"
 
   export CONTEXT="$(jq '. + {k8s_namespace: "nullplatform", gateway_namespace: "gateways"}
-    | .providers["container-orchestration"].gateway.service_to_service = {enabled: true}' \
+    | .providers["container-orchestration"].gateway.service_to_service_enabled = true' \
     "$PROJECT_ROOT/k8s/naming/tests/fixtures/context-normal.json")"
   unset K8S_NAMESPACE
   export GATEWAY_NAME=gateway-private SCOPE_VISIBILITY=private
@@ -18,14 +18,14 @@ setup() {
 }
 
 @test "service_to_service: leaves the context as is when disabled" {
-  export CONTEXT="$(jq 'del(.providers["container-orchestration"].gateway.service_to_service)' <<< "$CONTEXT")"
+  export CONTEXT="$(jq 'del(.providers["container-orchestration"].gateway.service_to_service_enabled)' <<< "$CONTEXT")"
   kubectl() { echo "$*" >> "$KUBECTL_LOG"; }
 
   run resolve_service_to_service
 
   [ "$status" -eq 0 ]
   assert_equal "$(echo "$output" | tail -n +2 | jq -S .)" "$(jq -S . <<< "$CONTEXT")"
-  assert_equal "$(echo "$output" | head -1)" "🔍 Cluster-local URLs are off (gateway.service_to_service.enabled in the container-orchestration provider)"
+  assert_equal "$(echo "$output" | head -1)" "🔍 Cluster-local URLs are off (gateway.service_to_service_enabled in the container-orchestration provider)"
   [ ! -e "$KUBECTL_LOG" ]
 }
 
