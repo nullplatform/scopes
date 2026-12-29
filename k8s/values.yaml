@@ -41,6 +41,10 @@ configuration:
   PDB_TEMPLATE: "$SERVICE_PATH/deployment/templates/pdb.yaml.tpl"
   INITIAL_INGRESS_PATH: "$SERVICE_PATH/deployment/templates/initial-ingress.yaml.tpl"
   BLUE_GREEN_INGRESS_PATH: "$SERVICE_PATH/deployment/templates/blue-green-ingress.yaml.tpl"
+  SERVICE_TO_SERVICE_SERVICE_PATH: "$SERVICE_PATH/deployment/templates/istio/service-to-service-service.yaml.tpl"
+  INITIAL_SERVICE_TO_SERVICE_PATH: "$SERVICE_PATH/deployment/templates/istio/service-to-service-initial-httproute.yaml.tpl"
+  BLUE_GREEN_SERVICE_TO_SERVICE_PATH: "$SERVICE_PATH/deployment/templates/istio/service-to-service-blue-green-httproute.yaml.tpl"
+  SERVICE_TO_SERVICE_METADATA_PATH: "$SERVICE_PATH/deployment/templates/istio/service-to-service-metadata.tpl"
   SERVICE_ACCOUNT_TEMPLATE: "$SERVICE_PATH/scope/templates/service-account.yaml.tpl"
   CONTAINER_MEMORY_IN_MEMORY: 64
   CONTAINER_CPU_IN_MILLICORES: 93

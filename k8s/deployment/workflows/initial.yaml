@@ -2,6 +2,7 @@ include:
   - "$SERVICE_PATH/values.yaml"
 configuration:
   INGRESS_TEMPLATE: "$INITIAL_INGRESS_PATH"
+  SERVICE_TO_SERVICE_TEMPLATE: "$INITIAL_SERVICE_TO_SERVICE_PATH"
 trace:
   title: Initial deployment
   flavors: ["$K8S_FLAVOR", "$DNS_TYPE"]

@@ -20,6 +20,7 @@ Calls go through the scope's private Istio gateway and follow the same blue-gree
 - ExternalName does not remap ports: the gateway needs a listener for every port of the scope. The deployment fails naming the missing ones.
 - The objects carry `nullplatform.io/stable-service: "true"` and the scope labels, but no `deployment_id`, so they live as long as the scope's route: created by the initial deployment, updated by switch traffic, finalize and rollback, deleted with it.
 - The internal routes set `x-nullplatform-source: internal` and the scope's main route removes it, so the logs controller labels the request `traffic=internal` and callers outside the cluster cannot fake it.
+- Each object has its own template: `SERVICE_TO_SERVICE_SERVICE_PATH` (the Service), `INITIAL_SERVICE_TO_SERVICE_PATH` and `BLUE_GREEN_SERVICE_TO_SERVICE_PATH` (the internal routes), sharing the labels in `SERVICE_TO_SERVICE_METADATA_PATH`. `route_traffic` appends them to the scope's Istio routes, so apply, verify and cleanup see one file.
 - The internal routes end in `-http-<port>` so the naming engine never mistakes them for the scope's main HTTPRoute.
 
 ## Gateway

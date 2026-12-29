@@ -48,17 +48,19 @@ teardown() {
 	assert_equal "$unmatched" ""
 }
 
-@test "golden: renders all fifteen templates" {
+@test "golden: renders all eighteen templates" {
 	"$PROJECT_ROOT/k8s/naming/tests/render_golden.sh" \
 		"$PROJECT_ROOT/k8s/naming/tests/fixtures/context-normal-raw.json" "$RENDER_DIR"
 	run bash -c "ls '$RENDER_DIR' | wc -l | tr -d ' '"
-	assert_equal "$output" "15"
+	assert_equal "$output" "18"
 }
 
 @test "golden: service-to-service renders the stable Service and one internal HTTPRoute per HTTP and GRPC port" {
 	"$PROJECT_ROOT/k8s/naming/tests/render_golden.sh" \
 		"$PROJECT_ROOT/k8s/naming/tests/fixtures/context-s2s-raw.json" "$RENDER_DIR"
-	for f in k8s-service.yaml k8s-istio-service.yaml k8s-istio-initial-httproute.yaml k8s-istio-blue-green-httproute.yaml; do
+	for f in k8s-service.yaml k8s-istio-service.yaml k8s-istio-initial-httproute.yaml k8s-istio-blue-green-httproute.yaml \
+		k8s-istio-service-to-service-service.yaml k8s-istio-service-to-service-initial-httproute.yaml \
+		k8s-istio-service-to-service-blue-green-httproute.yaml; do
 		run diff "$PROJECT_ROOT/k8s/naming/tests/goldens/s2s/$f" "$RENDER_DIR/$f"
 		[ "$status" -eq 0 ]
 	done
@@ -68,7 +70,7 @@ teardown() {
 	"$PROJECT_ROOT/k8s/naming/tests/render_golden.sh" \
 		"$PROJECT_ROOT/k8s/naming/tests/fixtures/context-s2s-raw.json" "$RENDER_DIR"
 	run yq ea -N 'select(.metadata.labels["nullplatform.io/stable-service"] == "true") | .metadata.labels | has("deployment_id")' \
-		"$RENDER_DIR/k8s-istio-blue-green-httproute.yaml"
+		"$RENDER_DIR/k8s-istio-service-to-service-service.yaml" "$RENDER_DIR/k8s-istio-service-to-service-blue-green-httproute.yaml"
 	assert_equal "$output" "false
 false
 false
@@ -76,22 +78,26 @@ false
 false"
 }
 
-@test "golden: service-to-service renders valid multi-document YAML" {
+@test "golden: service-to-service renders the Service and the routes in their own files" {
 	"$PROJECT_ROOT/k8s/naming/tests/render_golden.sh" \
 		"$PROJECT_ROOT/k8s/naming/tests/fixtures/context-s2s-raw.json" "$RENDER_DIR"
 	run yq ea -N '.kind' "$RENDER_DIR/k8s-istio-initial-httproute.yaml"
-	assert_equal "$output" "HTTPRoute
-Service
-HTTPRoute
+	assert_equal "$output" "HTTPRoute"
+	run yq ea -N '.kind' "$RENDER_DIR/k8s-istio-service-to-service-service.yaml"
+	assert_equal "$output" "Service"
+	for f in k8s-istio-service-to-service-initial-httproute.yaml k8s-istio-service-to-service-blue-green-httproute.yaml; do
+		run yq ea -N '.kind' "$RENDER_DIR/$f"
+		assert_equal "$output" "HTTPRoute
 HTTPRoute
 HTTPRoute
 HTTPRoute"
+	done
 }
 
 @test "golden: service-to-service names GRPC ports grpc-<port> with appProtocol grpc, so the gateway speaks HTTP/2 upstream" {
 	"$PROJECT_ROOT/k8s/naming/tests/render_golden.sh" \
 		"$PROJECT_ROOT/k8s/naming/tests/fixtures/context-s2s-raw.json" "$RENDER_DIR"
-	run yq ea -N 'select(.spec.type == "ExternalName") | .spec.ports[].name' "$RENDER_DIR/k8s-istio-initial-httproute.yaml"
+	run yq ea -N 'select(.spec.type == "ExternalName") | .spec.ports[].name' "$RENDER_DIR/k8s-istio-service-to-service-service.yaml"
 	assert_equal "$output" "http-8080
 grpc-9090
 http-8083
@@ -101,7 +107,7 @@ http-8082"
 		assert_equal "$output" "grpc"
 	done
 	run yq ea -N 'select(.metadata.name == "checkout-api-production-grpc-9090") | .spec.parentRefs[0].sectionName' \
-		"$RENDER_DIR/k8s-istio-blue-green-httproute.yaml"
+		"$RENDER_DIR/k8s-istio-service-to-service-blue-green-httproute.yaml"
 	assert_equal "$output" "in-cluster-9090"
 }
 
@@ -120,7 +126,8 @@ d-123456-789012-http-8081"
 		| .service_to_service.hostnames |= map(sub("^checkout-api-production"; "checkout"))' \
 		"$PROJECT_ROOT/k8s/naming/tests/render_golden.sh" \
 		"$PROJECT_ROOT/k8s/naming/tests/fixtures/context-s2s-raw.json" "$RENDER_DIR"
-	for f in k8s-istio-initial-httproute.yaml k8s-istio-blue-green-httproute.yaml; do
+	for f in k8s-istio-service-to-service-service.yaml k8s-istio-service-to-service-initial-httproute.yaml \
+		k8s-istio-service-to-service-blue-green-httproute.yaml; do
 		run diff "$PROJECT_ROOT/k8s/naming/tests/goldens/s2s-custom/$f" "$RENDER_DIR/$f"
 		[ "$status" -eq 0 ]
 	done

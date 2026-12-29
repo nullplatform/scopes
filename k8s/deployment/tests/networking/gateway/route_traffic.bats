@@ -258,3 +258,85 @@ EOF
     assert_equal "$(yq '.configuration.SERVICE_TO_SERVICE_KEEP_PREVIOUS' "$workflows/$wf.yaml")" "null" || return 1
   done
 }
+
+# =============================================================================
+# Service-to-service templates
+# =============================================================================
+s2s_setup() {
+  mkdir -p "$BATS_TEST_TMPDIR/istio"
+  export TEMPLATE="$BATS_TEST_TMPDIR/istio/initial-httproute.yaml.tpl"
+  echo 'kind: HTTPRoute' > "$TEMPLATE"
+  export SERVICE_TO_SERVICE_SERVICE_PATH="$BATS_TEST_TMPDIR/istio/s2s-service.yaml.tpl"
+  export SERVICE_TO_SERVICE_TEMPLATE="$BATS_TEST_TMPDIR/istio/s2s-routes.yaml.tpl"
+  export SERVICE_TO_SERVICE_METADATA_PATH="$BATS_TEST_TMPDIR/istio/s2s-metadata.tpl"
+  touch "$SERVICE_TO_SERVICE_SERVICE_PATH" "$SERVICE_TO_SERVICE_TEMPLATE" "$SERVICE_TO_SERVICE_METADATA_PATH"
+  validate_gateways_stub="$BATS_TEST_TMPDIR/k8s/deployment/networking/gateway"
+  mkdir -p "$validate_gateways_stub"
+  touch "$validate_gateways_stub/validate_gateways" "$validate_gateways_stub/cleanup_service_to_service"
+  export SERVICE_PATH="$BATS_TEST_TMPDIR/k8s"
+  # The main template goes to --out; the service-to-service ones to stdout, named after the file.
+  gomplate() {
+    local template_file="" out_file=""
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --file) template_file="$2"; shift 2 ;;
+        --out) out_file="$2"; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    if [[ -n "$out_file" ]]; then printf 'kind: HTTPRoute\nmetadata:\n  name: main' > "$out_file"; return 0; fi
+    [[ -n "${S2S_GOMPLATE_FAIL:-}" ]] && { echo "boom"; return 1; }
+    [[ -n "${S2S_EMPTY:-}" ]] && { echo "  "; return 0; }
+    echo "name: $(basename "$template_file")"
+  }
+  export -f gomplate
+}
+
+@test "route_traffic: appends the service-to-service Service and routes after the Istio routes" {
+  s2s_setup
+
+  run bash "$PROJECT_ROOT/k8s/deployment/networking/gateway/route_traffic"
+
+  [ "$status" -eq 0 ]
+  assert_equal "$(cat "$OUTPUT_DIR/ingress-scope-123-deploy-456.yaml")" "kind: HTTPRoute
+metadata:
+  name: main
+---
+name: s2s-service.yaml.tpl
+---
+name: s2s-routes.yaml.tpl"
+}
+
+@test "route_traffic: adds nothing when the service-to-service templates render empty" {
+  s2s_setup
+  export S2S_EMPTY=1
+
+  run bash "$PROJECT_ROOT/k8s/deployment/networking/gateway/route_traffic"
+
+  [ "$status" -eq 0 ]
+  assert_equal "$(cat "$OUTPUT_DIR/ingress-scope-123-deploy-456.yaml")" "kind: HTTPRoute
+metadata:
+  name: main"
+}
+
+@test "route_traffic: skips the service-to-service templates for non-Istio routes" {
+  s2s_setup
+  export TEMPLATE="$BATS_TEST_TMPDIR/template.yaml"
+
+  run bash "$PROJECT_ROOT/k8s/deployment/networking/gateway/route_traffic"
+
+  [ "$status" -eq 0 ]
+  assert_equal "$(cat "$OUTPUT_DIR/ingress-scope-123-deploy-456.yaml")" "kind: HTTPRoute
+metadata:
+  name: main"
+}
+
+@test "route_traffic: fails naming the service-to-service template that does not render" {
+  s2s_setup
+  export S2S_GOMPLATE_FAIL=1
+
+  run bash "$PROJECT_ROOT/k8s/deployment/networking/gateway/route_traffic"
+
+  [ "$status" -eq 1 ]
+  assert_contains "$output" "❌ Failed to build the service-to-service template $SERVICE_TO_SERVICE_SERVICE_PATH: boom"
+}

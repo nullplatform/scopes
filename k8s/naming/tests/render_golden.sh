@@ -81,7 +81,8 @@ render() {
 	local name
 	name="$module-$(echo "$rest" | tr '/' '-')"
 	name="${name%.tpl}"
-	gomplate -c .="$ctx" --file "$ROOT/$tpl" --out "$OUT_DIR/$name"
+	gomplate -c .="$ctx" -t stable-metadata="$ROOT/k8s/deployment/templates/istio/service-to-service-metadata.tpl" \
+		--file "$ROOT/$tpl" --out "$OUT_DIR/$name"
 	touch "$OUT_DIR/$name"
 }
 
@@ -97,6 +98,9 @@ render k8s/deployment/templates/blue-green-ingress.yaml.tpl
 render k8s/deployment/templates/istio/service.yaml.tpl
 render k8s/deployment/templates/istio/initial-httproute.yaml.tpl
 render k8s/deployment/templates/istio/blue-green-httproute.yaml.tpl
+render k8s/deployment/templates/istio/service-to-service-service.yaml.tpl
+render k8s/deployment/templates/istio/service-to-service-initial-httproute.yaml.tpl
+render k8s/deployment/templates/istio/service-to-service-blue-green-httproute.yaml.tpl
 render k8s/deployment/templates/aro/initial-httproute.yaml.tpl
 render k8s/deployment/templates/aro/blue-green-httproute.yaml.tpl
 render scheduled_task/deployment/templates/deployment.yaml.tpl "$DEPLOYMENT_CONTEXT_FILE"

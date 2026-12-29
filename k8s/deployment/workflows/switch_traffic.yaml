@@ -2,6 +2,7 @@ include:
   - "$SERVICE_PATH/values.yaml"
 configuration:
   INGRESS_TEMPLATE: "$BLUE_GREEN_INGRESS_PATH"
+  SERVICE_TO_SERVICE_TEMPLATE: "$BLUE_GREEN_SERVICE_TO_SERVICE_PATH"
   SERVICE_TO_SERVICE_KEEP_PREVIOUS: "true"
 trace:
   title: Switch traffic
