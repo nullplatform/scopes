@@ -78,7 +78,7 @@ spec:
         - type: RequestHeaderModifier
           requestHeaderModifier:
             remove:
-              - x-nullplatform-traffic
+              - x-nullplatform-source
       matches:
         - path:
             type: PathPrefix
@@ -138,7 +138,7 @@ spec:
         - type: RequestHeaderModifier
           requestHeaderModifier:
             set:
-              - name: x-nullplatform-traffic
+              - name: x-nullplatform-source
                 value: internal
       matches:
         - path:
@@ -194,7 +194,7 @@ spec:
         - type: RequestHeaderModifier
           requestHeaderModifier:
             set:
-              - name: x-nullplatform-traffic
+              - name: x-nullplatform-source
                 value: internal
       matches:
         - path:

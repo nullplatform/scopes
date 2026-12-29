@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fix: k8s deployments verify an HTTPRoute scope's routes whatever the DNS type; with `route53` they verified an Ingress and failed
 - k8s finalize fails, before deleting the previous deployment, if an HTTPRoute still sends it traffic
 - k8s HTTP metrics from Prometheus accept a `traffic` filter and group-by: `internal` (through the cluster-local URL) or `external`. Needs a logs controller that emits the `traffic` label and a gateway access log with the `traffic` field
-- k8s HTTPRoutes on Istio: the cluster-local routes set `x-nullplatform-traffic: internal` and the scope's main route removes it
+- k8s HTTPRoutes on Istio: the cluster-local routes set `x-nullplatform-source: internal` and the scope's main route removes it
 - Fix: scope workflow traces no longer lose their sub-steps (403) with an account-level agent API key; events carry the deployment's or scope's NRN
 
 ## [1.25.1] - 2026-12-28

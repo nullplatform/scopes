@@ -19,7 +19,7 @@ Calls go through the scope's private Istio gateway and follow the same blue-gree
 - GRPC ports use an `HTTPRoute` too (gRPC is HTTP/2; no method matching is needed, and cleanup and verification stay on one kind). Their per-deployment Service port gets `name: grpc-<port>` and `appProtocol: grpc` so the gateway speaks HTTP/2 to the pods, and the stable Service names the port `grpc-<port>`.
 - ExternalName does not remap ports: the gateway needs a listener for every port of the scope. The deployment fails naming the missing ones.
 - The objects carry `nullplatform.io/stable-service: "true"` and the scope labels, but no `deployment_id`, so they live as long as the scope's route: created by the initial deployment, updated by switch traffic, finalize and rollback, deleted with it.
-- The internal routes set `x-nullplatform-traffic: internal` and the scope's main route removes it, so the logs controller labels the request `traffic=internal` and callers outside the cluster cannot fake it.
+- The internal routes set `x-nullplatform-source: internal` and the scope's main route removes it, so the logs controller labels the request `traffic=internal` and callers outside the cluster cannot fake it.
 - The internal routes end in `-http-<port>` so the naming engine never mistakes them for the scope's main HTTPRoute.
 
 ## Gateway

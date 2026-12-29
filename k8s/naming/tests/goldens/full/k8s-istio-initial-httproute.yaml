@@ -34,7 +34,7 @@ spec:
         - type: RequestHeaderModifier
           requestHeaderModifier:
             remove:
-              - x-nullplatform-traffic
+              - x-nullplatform-source
       matches:
         - path:
             type: PathPrefix
