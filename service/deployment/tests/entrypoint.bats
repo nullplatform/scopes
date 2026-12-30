@@ -508,13 +508,51 @@ L
 deployment_lock_applies() { return 0; }
 deployment_lock_namespace() { echo apps; }
 deployment_lock_try_acquire() { echo "lock acquired"; return 0; }
+deployment_lock_held() { return 0; }
+deployment_lock_renew_loop() { :; }
 deployment_lock_release() { :; }
 L
   echo 'ensure_k8s_namespace_access() { return 0; }' >> "$SERVICE_PATH/utils/ensure_namespace_access"
   touch "$SERVICE_PATH/logging"
   export SERVICE_ACTION="start-initial" NP_RBAC_CLUSTER_ROLE="scopes-role" NP_RBAC_SUBJECT="agents:worker"
   run bash "$PROJECT_ROOT/service/deployment/entrypoint"
+  [ "$status" -eq 0 ]
   [[ "$output" == *"lock acquired"* ]]
+  [[ "$output" == *"Executing command"* ]]
+}
+
+@test "deployment entrypoint: fails without running the workflow when the deploy lock namespace does not exist" {
+  setup_lock
+  mkdir -p "$SERVICE_PATH/utils"
+  cp "$PROJECT_ROOT/k8s/utils/ensure_namespace_access" "$SERVICE_PATH/utils/"
+  echo 'log() { shift; echo "$*" >&2; }' > "$SERVICE_PATH/logging"
+  kubectl() {
+    case "$1 $2" in
+      "get namespace") return 0 ;;
+      *) return 1 ;;
+    esac
+  }
+  export -f kubectl
+  export SERVICE_ACTION="start-initial" NP_RBAC_CLUSTER_ROLE="scopes-role" NP_RBAC_SUBJECT="agents:worker"
+
+  run bash "$BATS_TEST_DIRNAME/../entrypoint"
+
+  [ "$status" -ne 0 ]
+  assert_contains "$output" "Could not take the deploy lock in namespace test-namespace"
+  [[ "$output" != *"WORKFLOW RAN"* ]]
+}
+
+@test "deployment entrypoint: with cluster-wide permissions a missing deploy lock namespace still runs without the lock" {
+  setup_lock
+  kubectl() { return 1; }
+  export -f kubectl
+  export SERVICE_ACTION="start-initial"
+
+  run bash "$BATS_TEST_DIRNAME/../entrypoint"
+
+  [ "$status" -eq 0 ]
+  assert_contains "$output" "running without it"
+  assert_contains "$output" "WORKFLOW RAN"
 }
 
 @test "deployment entrypoint: takes the deploy lock without checking access when permissions are cluster-wide" {
