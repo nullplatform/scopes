@@ -1,9 +1,9 @@
 #!/usr/bin/env bats
-# Renders the k8s, azure, azure-aro and onprem service specs with gomplate and checks the
+# Renders the k8s, azure, azure-aro, onprem and ocp service specs with gomplate and checks the
 # DEFAULT_VISIBILITY default, canonicalization and validation.
 # Every assertion ends in `|| fail`: a bare failing [[ ]] inside a loop does not fail the test on bash 3.2.
 
-SPECS=(k8s azure azure-aro onprem)
+SPECS=(k8s azure azure-aro onprem ocp)
 
 setup() {
   REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/../../.." && pwd)"

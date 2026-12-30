@@ -13,9 +13,10 @@ The scopes of this repository are published as **global packages**, visible to e
 |---|---|---|---|---|
 | `np-containers` | `k8s/` | Containers | `scopes/containers` | none |
 | `np-containers-on-premise` | `onprem/` | Containers (On-Premise), with a scope configuration | `scopes/containers` | `NP_OVERRIDES_PATH=/app/pkg/onprem` |
+| `np-containers-ocp` | `ocp/` | Containers (OpenShift), with a scope configuration | `scopes/containers` | `NP_OVERRIDES_PATH=/app/pkg/ocp` |
 | `np-scheduled-task` | `scheduled_task/` | Scheduled task | `scopes/scheduled-task` | baked into the image |
 
-Both containers packages pin the same image: it bakes the whole repository with `k8s` as the service path, and on-premise is the overlay its worker runs, set through `NP_OVERRIDES_PATH` on the worker pod (`scheduled_task` sets its own overlay in its image). **AKS and ARO clusters install `np-containers`**: the code is the same, and what the `azure/` and `azure-aro/` directories set (`DNS_TYPE`, `K8S_FLAVOR`) comes from the agent's environment in the worker model, as it does today. Metrics are not an overlay: the metric step reads the organization's metrics provider (Prometheus or Datadog) and queries that source, so one image serves both (`datadog/` only remains as a compatibility overlay for channels that still pass it as `--overrides-path`).
+The three containers packages pin the same image: it bakes the whole repository with `k8s` as the service path, and on-premise and OpenShift are the overlays their workers run, set through `NP_OVERRIDES_PATH` on the worker pod (`scheduled_task` sets its own overlay in its image). **AKS and ARO clusters install `np-containers`**: the code is the same, and what the `azure/` and `azure-aro/` directories set (`DNS_TYPE`, `K8S_FLAVOR`) comes from the agent's environment in the worker model, as it does today. Metrics are not an overlay: the metric step reads the organization's metrics provider (Prometheus or Datadog) and queries that source, so one image serves both (`datadog/` only remains as a compatibility overlay for channels that still pass it as `--overrides-path`).
 
 Already registered a copy with `./configure` or tofu-modules' `scope_definition` (slug `containers`, `scheduled-task`, ...)? It keeps working: those specs stay in every release, and the packages install next to it, as the guide explains. The `np-` prefix is what lets both live in one organization: channels route by specification slug.
 
@@ -24,10 +25,10 @@ Installing a package touches the same three layers as registering a scope yourse
 | Layer | What | Module |
 |---|---|---|
 | infrastructure (cloud credentials) | On AWS, the permissions role the worker assumes for IAM, ELBv2, Route 53, S3 and CloudWatch | [`k8s/specs/requirements/aws`](./k8s/specs/requirements/aws) |
-| nullplatform (nullplatform API key) | The installation of the package, the scope type, the NRN settings and, for on-premise, the scope-configuration schema | tofu-modules' `scope_package_installation` |
+| nullplatform (nullplatform API key) | The installation of the package, the scope type, the NRN settings and, for on-premise and OpenShift, the scope-configuration schema | tofu-modules' `scope_package_installation` |
 | bindings | The agent channel, the role under selector `containers` in your IAM provider (`CONTAINERS_ASSUME_ROLE_SELECTOR`), and the agent's worker settings | tofu-modules' `scope_definition_agent_association`, `nullplatform/agent`, your providers |
 
-Pick ONE release of this repository (the latest is on its [releases page](https://github.com/nullplatform/scopes/releases)) and use its version in every place below. `np-containers` shown; the other two change the slug and the name, on-premise also sets `create_scope_configuration` and the worker patch.
+Pick ONE release of this repository (the latest is on its [releases page](https://github.com/nullplatform/scopes/releases)) and use its version in every place below. `np-containers` shown; the others change the slug and the name, on-premise and OpenShift also set `create_scope_configuration` and the worker patch.
 
 ```hcl
 # ── infrastructure layer (AWS) ───────────────────────────────────────
@@ -57,7 +58,7 @@ module "containers" {
   service_path                     = "k8s"
   repository_scope_template        = "https://raw.githubusercontent.com/nullplatform/scopes/refs/tags"
   repository_scope_template_branch = "vX.Y.Z" # the same release
-  create_scope_configuration       = false # true for np-containers-on-premise (service_path = "onprem")
+  create_scope_configuration       = false # true for np-containers-on-premise (service_path = "onprem") and np-containers-ocp ("ocp")
   create_agent_channel             = false # the channel lives in your bindings layer, below
 }
 
@@ -90,8 +91,8 @@ module "containers_channel" {
 # CLUSTER_NAME, the template paths, extra_envs) and the agent's identity
 # (worker_orchestrated_packages). On AKS and ARO, dns_type = "azure" and
 # extra_envs = { K8S_FLAVOR = "aks" } (or "aro") are what the azure/ and
-# azure-aro/ directories used to set. On-premise also needs the worker patch
-# that picks its overlay directory.
+# azure-aro/ directories used to set. On-premise and OpenShift also need the
+# worker patch that picks their overlay directory.
 #   worker_orchestrated_packages = ["np-containers", "np-scheduled-task"]
 #   worker_k8s_packages          = ["np-containers", "np-scheduled-task"]
 #
@@ -110,7 +111,22 @@ The scope's settings (`k8s/values.yaml` keys, documented in [`k8s/README.md`](./
 
 Prerequisites: an agent whose `TAGS` match the channel's `tags_selectors`, with the package slugs in `worker_orchestrated_packages` and `worker_k8s_packages`, and `public.ecr.aws/nullplatform/*` in `worker.allowedRegistries`.
 
-Every tag publishes a new revision of the three packages from this repository: [`publish-images.yml`](./.github/workflows/publish-images.yml) pushes the images, registers them as artifacts and applies each `<directory>/publish` stack (tofu-modules' `scope_package_publish`) with the digest of the image that scope runs. The package version is the tag; a prerelease tag (`v1.21.0-beta.1`) publishes without moving the package default.
+Every tag publishes a new revision of the four packages from this repository: [`publish-images.yml`](./.github/workflows/publish-images.yml) pushes the images, registers them as artifacts and applies each `<directory>/publish` stack (tofu-modules' `scope_package_publish`) with the digest of the image that scope runs. The package version is the tag; a prerelease tag (`v1.21.0-beta.1`) publishes without moving the package default.
+
+### OpenShift
+
+`np-containers-ocp` publishes each scope with a Route on the cluster's apps domain. The router terminates TLS with its own certificate and redirects HTTP to HTTPS. Scopes get no DNS record, so the router's wildcard record and certificate must cover `<scope>.<domain name>`: set `networking.domain_name` in the scope configuration to the apps domain (e.g. `apps.example.com`). ARO clusters that publish their scopes in Azure DNS keep using `np-containers`.
+
+The agent's environment takes precedence over `ocp/values.yaml`, and tofu-modules' `nullplatform/agent` injects the Istio templates by default, so set these in the module too:
+
+```hcl
+  dns_type                = "openshift_router"
+  initial_ingress_path    = "/app/pkg/ocp/deployment/templates/initial-route.yaml.tpl"
+  blue_green_ingress_path = "/app/pkg/ocp/deployment/templates/blue-green-route.yaml.tpl"
+  extra_envs              = { K8S_FLAVOR = "ocp" }
+```
+
+The agent chart already grants the permissions on `routes` and `routes/custom-host` (`route.openshift.io`) that this needs.
 
 ## Installing a Custom Scope
 
@@ -203,6 +219,7 @@ The script will:
     -   `publish/`: publishes the scope as the global package `np-containers` (release workflow only).
 -   **`azure/`**, **`azure-aro/`**: config overlays of the Kubernetes scope for the legacy git-clone channel (specs and `values.yaml`); not packages.
 -   **`onprem/`**: config overlay for clusters with no cloud behind them, with its scope-configuration schema and its `publish/`.
+-   **`ocp/`**: config overlay for OpenShift clusters, which publishes scopes with Routes, with its scope-configuration schema and its `publish/`.
 -   **`scheduled_task/`**: Scheduled Tasks scope implementation, with its `publish/`.
 -   **`agent/`**: Agent deployment scripts.
 

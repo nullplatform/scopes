@@ -1,0 +1,8 @@
+steps:
+  # diagnose/networking only knows Ingresses: a scope published with a Route would always fail it.
+  - name: diagnose
+    type: executor
+    folders:
+      - "$SERVICE_PATH/diagnose/service"
+      - "$SERVICE_PATH/diagnose/scope"
+      - "$SERVICE_PATH/diagnose/logs"

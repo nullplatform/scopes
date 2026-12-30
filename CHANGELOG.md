@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+- k8s scopes run on OpenShift clusters with the new `ocp/` overlay, published as the package `np-containers-ocp`, "Containers (OpenShift)". Each scope is published with a Route on the cluster's apps domain, with edge TLS on the router's certificate and HTTP redirected to HTTPS. No DNS record is created: the router's wildcard already covers the scope. The apps domain is set in the scope configuration. The agent needs the settings listed in the README's "OpenShift" section
 - Fix: scope workflow traces no longer lose their sub-steps (403) with an account-level agent API key; events carry the deployment's or scope's NRN
 
 ## [1.25.1] - 2026-12-28

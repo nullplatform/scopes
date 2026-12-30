@@ -1,0 +1,21 @@
+# The categories this flavor actually uses. As in onprem/values.yaml, the CLI
+# concatenates them onto the base list instead of replacing it.
+provider_categories:
+  - container-orchestration
+  - scope-configurations
+
+configuration:
+  # The OpenShift router already answers for *.<apps domain>, so scopes get no DNS
+  # record of their own: ocp/scope/workflows skips the DNS steps. Any value other
+  # than route53, azure and external_dns also skips the checks that belong to them.
+  DNS_TYPE: openshift_router
+  K8S_FLAVOR: ocp
+  USE_ACCOUNT_SLUG: false
+  IMAGE_PULL_SECRETS:
+    ENABLED: true
+    SECRETS:
+      - image-pull-secret-nullplatform
+  DOMAIN: $OVERRIDE_DOMAIN
+  SERVICE_TEMPLATE: "$SERVICE_PATH/deployment/templates/istio/service.yaml.tpl"
+  INITIAL_INGRESS_PATH: "$OVERRIDES_PATH/deployment/templates/initial-route.yaml.tpl"
+  BLUE_GREEN_INGRESS_PATH: "$OVERRIDES_PATH/deployment/templates/blue-green-route.yaml.tpl"

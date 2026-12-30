@@ -1,0 +1,7 @@
+steps:
+  # The router already answers for *.<apps domain>: a scope needs no DNS record of its own.
+  - name: networking
+    type: workflow
+    steps:
+      - name: create dns
+        action: skip

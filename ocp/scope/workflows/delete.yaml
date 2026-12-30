@@ -1,0 +1,7 @@
+steps:
+  # No DNS record was created for the scope, so there is none to delete.
+  - name: networking
+    type: workflow
+    steps:
+      - name: delete dns
+        action: skip
