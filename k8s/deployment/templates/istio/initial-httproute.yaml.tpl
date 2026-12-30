@@ -58,6 +58,9 @@ spec:
       kind: Gateway
       name: {{ .name }}
       namespace: {{ .namespace }}
+  {{- if has . "section_name" }}
+      sectionName: {{ .section_name }}
+  {{- end }}
 {{- end }}
   rules:
     - backendRefs:
@@ -66,6 +69,11 @@ spec:
           name: {{ .names.deployment }}
           port: {{ .main_http_port }}
           weight: 1
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            remove:
+              - x-nullplatform-source
       matches:
         - path:
             type: PathPrefix

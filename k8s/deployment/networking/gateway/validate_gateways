@@ -71,4 +71,214 @@ validate_gateways() {
   np_scope_step_end 0
 }
 
+drop_service_to_service() {
+  yq -i "select((.metadata.labels[\"nullplatform.io/stable-service\"] == \"true\" and ($1)) | not)" "$INGRESS_FILE"
+}
+
+skip_service_to_service() {
+  log warn "⚠️  $1; rolling back without restoring the cluster-local URL"
+  drop_service_to_service "true"
+  np_scope_explain --title "Validate cluster-local URL routing" --what "$1; the cluster-local URL is not restored" --severity warn
+  np_scope_step_end 0
+}
+
+skip_service_to_service_route() {
+  local route="$1" reason="$2" namespace scope_id
+  namespace=$(echo "$CONTEXT" | jq -r '.k8s_namespace')
+  scope_id=$(echo "$CONTEXT" | jq -r '.scope.id | tostring')
+  log warn "⚠️  $reason; rolling back without the cluster-local route $route"
+  drop_service_to_service ".kind == \"HTTPRoute\" and .metadata.name == \"$route\""
+  if ! split_output kubectl delete httproute -n "$namespace" --ignore-not-found \
+    -l "nullplatform.io/stable-service=true,scope_id=$scope_id" --field-selector "metadata.name=$route"; then
+    log warn "⚠️  Could not delete the cluster-local route $route: $CMD_ERR"
+  fi
+}
+
+bare_name_taken() {
+  local reason="$1" bare="$2" namespace="$3" custom="$4"
+  if service_to_service_warn_only; then
+    log warn "⚠️  $reason; rolling back without '$bare', the cluster-local URL works with '$bare.$namespace' and longer names"
+    BARE="$bare" yq -i '(select(.metadata.labels["nullplatform.io/stable-service"] == "true" and .kind == "HTTPRoute") | .spec.hostnames) |= map(select(. != strenv(BARE)))' "$INGRESS_FILE"
+    return 0
+  fi
+  log error "❌ $reason"
+  log error "🔧 How to fix:"
+  if [ -n "$custom" ]; then
+    log error "   - Choose another Cluster-local URL name in this scope's ADVANCED settings"
+  else
+    log error "   - Set a Cluster-local URL name in this scope's ADVANCED settings"
+  fi
+  fail_gateway_validation StableServiceNameTaken "$reason"
+}
+
+check_bare_name() {
+  local bare="$1" namespace="$2" custom="$3" owner
+  if ! split_output kubectl get httproute -A -l nullplatform.io/stable-service=true -o json; then
+    bare_name_taken "Could not check whether another namespace uses the cluster-local URL name '$bare': $CMD_ERR" "$bare" "$namespace" "$custom"
+    return 0
+  fi
+  owner=$(echo "$CMD_OUT" | jq -r --arg bare "$bare" --arg ns "$namespace" '[.items[]
+    | select(.metadata.namespace != $ns and ((.spec.hostnames // []) | index($bare)))
+    | "scope '\''\(.metadata.labels.scope // "?")'\'' of application '\''\(.metadata.labels.application // "?")'\'' (scope_id=\(.metadata.labels.scope_id // "?"), namespace \(.metadata.namespace))"][0] // ""')
+  if [ -n "$owner" ]; then
+    bare_name_taken "Cluster-local URL name '$bare' is already used by $owner" "$bare" "$namespace" "$custom"
+  fi
+}
+
+validate_service_to_service() {
+  local gateway_name gateway_namespace listener_prefix stable namespace scope_id fqdn custom_name
+  local gateway_json listener route port owner owner_desc managed backend
+  local -a missing_listeners=() missing_routes=() outdated_routes=()
+
+  gateway_name=$(echo "$CONTEXT" | jq -r '.service_to_service.gateway_name')
+  gateway_namespace=$(echo "$CONTEXT" | jq -r '.service_to_service.gateway_namespace')
+  listener_prefix=$(echo "$CONTEXT" | jq -r '.service_to_service.listener_prefix')
+  stable=$(echo "$CONTEXT" | jq -r '.names.stable_service')
+  namespace=$(echo "$CONTEXT" | jq -r '.k8s_namespace')
+  scope_id=$(echo "$CONTEXT" | jq -r '.scope.id | tostring')
+  fqdn=$(echo "$CONTEXT" | jq -r '.service_to_service.hostnames[0]')
+  custom_name=$(echo "$CONTEXT" | jq -r '.scope.capabilities.service_to_service_name // ""')
+
+  log debug "🔍 Validating cluster-local URL routing for $fqdn..."
+
+  np_scope_step_begin validate-service-to-service --title "Validate cluster-local URL routing"
+  np_scope_input service_to_service "$(echo "$CONTEXT" | jq -c '.service_to_service | {gateway: "\(.gateway_namespace)/\(.gateway_name)", hostnames}')"
+
+  if ! split_output kubectl get gateway "$gateway_name" -n "$gateway_namespace" -o json; then
+    if echo "$CMD_ERR" | grep -q "NotFound"; then
+      if service_to_service_warn_only; then
+        skip_service_to_service "Private gateway '$gateway_namespace/$gateway_name' not found"
+        return 0
+      fi
+      log error "❌ Private gateway '$gateway_namespace/$gateway_name' not found"
+      log error "💡 Possible causes:"
+      log error "   - The private gateway name or namespace is misspelled in the scope-configurations or container-orchestration provider"
+      log error "   - The private gateway is not installed (gateway.internal in the base chart)"
+      log error "🔧 How to fix:"
+      log error "   - List the gateways in the cluster: kubectl get gateways -n $gateway_namespace"
+      log error "   - Fix the private gateway name, or disable gateway.service_to_service_enabled in the container-orchestration provider"
+      fail_gateway_validation GatewayNotFound "Private gateway not found: $gateway_namespace/$gateway_name"
+    fi
+    if service_to_service_warn_only; then
+      skip_service_to_service "Could not check gateway '$gateway_namespace/$gateway_name': $CMD_ERR"
+      return 0
+    fi
+    log error "❌ Could not check gateway '$gateway_namespace/$gateway_name': $CMD_ERR"
+    log error "💡 Possible causes:"
+    log error "   - The cluster API server is unreachable"
+    log error "   - RBAC denies reading gateways in namespace '$gateway_namespace'"
+    log error "🔧 How to fix:"
+    log error "   - Verify cluster connectivity and RBAC: kubectl auth can-i get gateways -n $gateway_namespace"
+    fail_gateway_validation GatewayCheckFailed "Could not check gateway $gateway_namespace/$gateway_name"
+  fi
+  gateway_json="$CMD_OUT"
+
+  np_scope_consumes "k8s-gateway:$gateway_namespace/$gateway_name"
+
+  if ! split_output kubectl get service "$stable" -n "$namespace" -o json; then
+    if ! echo "$CMD_ERR" | grep -q "NotFound"; then
+      if service_to_service_warn_only; then
+        skip_service_to_service "Could not check service '$namespace/$stable': $CMD_ERR"
+        return 0
+      fi
+      log error "❌ Could not check service '$namespace/$stable': $CMD_ERR"
+      log error "💡 Possible causes:"
+      log error "   - The cluster API server is unreachable"
+      log error "   - RBAC denies reading services in namespace '$namespace'"
+      log error "🔧 How to fix:"
+      log error "   - Verify cluster connectivity and RBAC: kubectl auth can-i get services -n $namespace"
+      fail_gateway_validation StableServiceCheckFailed "Could not check service $namespace/$stable"
+    fi
+  else
+    owner=$(echo "$CMD_OUT" | jq -r '.metadata.labels.scope_id // ""')
+    managed=$(echo "$CMD_OUT" | jq -r '.metadata.labels["nullplatform.io/stable-service"] // ""')
+    if [ "$managed" = "true" ] && [ -n "$owner" ] && [ "$owner" != "$scope_id" ]; then
+      owner_desc=$(echo "$CMD_OUT" | jq -r '.metadata.labels | "scope '\''\(.scope // "?")'\'' of application '\''\(.application // "?")'\'' (scope_id=\(.scope_id))"')
+      if service_to_service_warn_only; then
+        skip_service_to_service "Cluster-local URL name '$stable' is already used by $owner_desc"
+        return 0
+      fi
+      log error "❌ Cluster-local URL name '$stable' is already used by $owner_desc"
+      log error "🔧 How to fix:"
+      if [ -n "$custom_name" ]; then
+        log error "   - Choose another Cluster-local URL name in this scope's ADVANCED settings"
+      else
+        log error "   - Set a Cluster-local URL name in this scope's ADVANCED settings"
+      fi
+      fail_gateway_validation StableServiceNameTaken "Cluster-local URL name $stable is already used by $owner_desc"
+    elif [ "$managed" != "true" ] || [ "$owner" != "$scope_id" ]; then
+      if service_to_service_warn_only; then
+        skip_service_to_service "Service '$namespace/$stable' already exists and was not created by nullplatform"
+        return 0
+      fi
+      log error "❌ Service '$namespace/$stable' already exists and was not created by nullplatform"
+      log error "🔧 How to fix:"
+      if [ -n "$custom_name" ]; then
+        log error "   - Choose another Cluster-local URL name in this scope's ADVANCED settings, or clear it to use the default"
+      else
+        log error "   - Set a Cluster-local URL name in this scope's ADVANCED settings"
+      fi
+      log error "   - Or rename or delete the existing Service: kubectl get service $stable -n $namespace --show-labels"
+      fail_gateway_validation StableServiceNameTaken "Service $namespace/$stable already exists"
+    fi
+  fi
+
+  while IFS=$'\t' read -r route port; do
+    listener="$listener_prefix$port"
+    if ! echo "$gateway_json" | jq -e --arg listener "$listener" 'any(.spec.listeners[]?; .name == $listener)' >/dev/null; then
+      missing_listeners+=("$listener")
+      missing_routes+=("$route")
+    elif echo "$gateway_json" | jq -e --arg listener "$listener" 'any(.spec.listeners[]?; .name == $listener and (.hostname // "") != "")' >/dev/null; then
+      outdated_routes+=("$route")
+    fi
+  done < <(service_to_service_routes)
+
+  if [ "${#missing_listeners[@]}" -gt 0 ]; then
+    if service_to_service_warn_only; then
+      for route in "${missing_routes[@]}"; do
+        skip_service_to_service_route "$route" "Gateway '$gateway_namespace/$gateway_name' has no listener for it"
+      done
+    else
+      log error "❌ Gateway '$gateway_namespace/$gateway_name' has no listener for the scope's HTTP/gRPC ports: ${missing_listeners[*]}"
+      log error "💡 Possible causes:"
+      log error "   - Clients call the cluster-local URL on the ports the application serves, and the gateway only listens on its configured in-cluster ports"
+      log error "🔧 How to fix:"
+      log error "   - Add the ports to gateway.inCluster.ports (base chart) or gateway_in_cluster_ports (base tofu module)"
+      log error "   - Or serve on a port the gateway already listens on: kubectl get gateway $gateway_name -n $gateway_namespace -o jsonpath='{.spec.listeners[*].name}'"
+      np_scope_output missing_listeners "$(printf '%s\n' "${missing_listeners[@]}" | jq -Rnc '[inputs]')"
+      fail_gateway_validation ListenerNotFound "Gateway $gateway_namespace/$gateway_name has no listener: ${missing_listeners[*]}"
+    fi
+  fi
+
+  for route in "${outdated_routes[@]}"; do
+    log info "📋 $route keeps only the full name: its listener only takes *.svc.cluster.local (nullplatform-base before 2.48.0)"
+    ROUTE="$route" yq -i '(select(.kind == "HTTPRoute" and .metadata.name == strenv(ROUTE)) | .spec.hostnames) |= map(select(test("\\.svc\\.cluster\\.local$")))' "$INGRESS_FILE"
+  done
+
+  if [ -n "$(BARE="$stable" yq -N 'select(.metadata.labels["nullplatform.io/stable-service"] == "true" and .kind == "HTTPRoute") | .spec.hostnames[] | select(. == strenv(BARE))' "$INGRESS_FILE")" ]; then
+    check_bare_name "$stable" "$namespace" "$custom_name"
+  fi
+
+  if service_to_service_warn_only; then
+    while IFS=$'\t' read -r route backend; do
+      [ -n "$route" ] || continue
+      if ! split_output kubectl get service "$backend" -n "$namespace" -o name; then
+        skip_service_to_service_route "$route" "Service '$namespace/$backend' of the previous deployment not found"
+      fi
+    done < <(yq -N 'select(.metadata.labels["nullplatform.io/stable-service"] == "true" and .kind == "HTTPRoute")
+      | .metadata.name as $route | .spec.rules[].backendRefs[] | [$route, .name] | @tsv' "$INGRESS_FILE")
+  fi
+
+  log info "✅ Cluster-local URL ready: $fqdn through $gateway_namespace/$gateway_name"
+
+  np_scope_explain --title "Validate cluster-local URL routing" --what "$fqdn routes through $gateway_namespace/$gateway_name"
+  np_scope_step_end 0
+}
+
+source "$(dirname "${BASH_SOURCE[0]}")/service_to_service_routes"
+
 validate_gateways
+
+if [ "$(echo "$CONTEXT" | jq -r '.service_to_service.enabled // false')" = "true" ]; then
+  validate_service_to_service
+fi

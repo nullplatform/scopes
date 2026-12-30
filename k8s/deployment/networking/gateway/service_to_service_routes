@@ -1,0 +1,29 @@
+#!/bin/bash
+
+service_to_service_routes() {
+  echo "$CONTEXT" | jq -r '(.names.stable_service) as $svc | (.main_http_port) as $main
+    | ["\($svc)-http-\($main)", $main], ((.scope.capabilities.additional_ports // [])[]
+        | select((.type == "HTTP" or .type == "GRPC") and .port != $main)
+        | ["\($svc)-\(.type | ascii_downcase)-\(.port)", .port])
+    | @tsv'
+}
+
+ingress_manifest() {
+  local file="${INGRESS_FILE:-}"
+  [ -n "$file" ] || return 1
+  [ -f "$file" ] || file="$(dirname "$file")/apply/$(basename "$file")"
+  [ -f "$file" ] && echo "$file"
+}
+
+service_to_service_warn_only() {
+  [ "${SERVICE_TO_SERVICE_WARN_ONLY:-false}" = "true" ]
+}
+
+split_output() {
+  local err_file status=0
+  err_file=$(mktemp)
+  CMD_OUT=$("$@" 2>"$err_file") || status=$?
+  CMD_ERR=$(cat "$err_file")
+  rm -f "$err_file"
+  return "$status"
+}

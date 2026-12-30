@@ -2,6 +2,7 @@ include:
   - "$SERVICE_PATH/values.yaml"
 configuration:
   INGRESS_TEMPLATE: "$INITIAL_INGRESS_PATH"
+  SERVICE_TO_SERVICE_TEMPLATE: "$INITIAL_SERVICE_TO_SERVICE_PATH"
 trace:
   title: Finalize deployment
   flavors: ["$K8S_FLAVOR", "$DNS_TYPE", "@context:providers.scope-configurations.deployment.deployment_strategy"]
@@ -123,6 +124,10 @@ steps:
             # Wait until the ALB routes exclusively to the new deployment before the
             # blue deployment is deleted below. Weights cannot express this state.
             EXPECT_SINGLE_TARGET_GROUP: true
+        - name: remove stale service-to-service objects
+          type: script
+          file: "$SERVICE_PATH/deployment/networking/gateway/cleanup_service_to_service"
+          trace: false
         - name: publish_alb_metrics
           trace: false
           type: script
@@ -144,6 +149,13 @@ steps:
       - name: SERVICE_TEMPLATE_PATH
         type: file
         file: "$OUTPUT_DIR/service-$SCOPE_ID-$BLUE_DEPLOYMENT_ID.yaml"
+  - name: verify no traffic to previous deployment
+    trace:
+      title: Check nothing routes to the previous version
+      description: Fails before deleting the old version if any route of the scope still sends it traffic.
+      group: finalize
+    type: script
+    file: "$SERVICE_PATH/deployment/verify_no_traffic_to_blue"
   - name: delete deployment
     trace:
       title: Remove previous deployment

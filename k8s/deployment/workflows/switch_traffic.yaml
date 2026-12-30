@@ -2,6 +2,8 @@ include:
   - "$SERVICE_PATH/values.yaml"
 configuration:
   INGRESS_TEMPLATE: "$BLUE_GREEN_INGRESS_PATH"
+  SERVICE_TO_SERVICE_TEMPLATE: "$BLUE_GREEN_SERVICE_TO_SERVICE_PATH"
+  SERVICE_TO_SERVICE_KEEP_PREVIOUS: "true"
 trace:
   title: Switch traffic
   flavors: ["$K8S_FLAVOR", "$DNS_TYPE"]
@@ -116,9 +118,13 @@ steps:
           trace:
             title: Verify networking
             group: switching-traffic
-            flavors: [route53, external_dns]
+            flavors: [route53, external_dns, azure]
           configuration:
             VERIFY_WEIGHTS: true
+        - name: remove stale service-to-service objects
+          type: script
+          file: "$SERVICE_PATH/deployment/networking/gateway/cleanup_service_to_service"
+          trace: false
         - name: publish_alb_metrics
           type: script
           file: "$SERVICE_PATH/deployment/publish_alb_metrics"

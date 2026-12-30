@@ -37,6 +37,12 @@ spec:
           name: d-123456-789012
           port: 8080
           weight: 100
+      # Only the in-cluster routes may mark a request as internal
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            remove:
+              - x-nullplatform-source
       matches:
         - path:
             type: PathPrefix

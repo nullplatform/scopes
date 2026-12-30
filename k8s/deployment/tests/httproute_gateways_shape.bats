@@ -69,3 +69,17 @@ _parent_refs() {
 
   assert_equal "$(echo "$rendered" | yq -N -o=json '.spec.parentRefs' | jq -c 'map(.group + "/" + .kind) | unique')" '["gateway.networking.k8s.io/Gateway"]'
 }
+
+@test "initial-httproute: a gateway with a section_name gets it as the parentRef's sectionName" {
+  for section in https http; do
+    rendered=$(_render "$INITIAL" '. + {gateways: [{name: "gateway-internal", namespace: "gateways", section_name: "'"$section"'"}, {name: "partners", namespace: "edge"}]}')
+    assert_equal "$(echo "$rendered" | yq -N -o=json '.spec.parentRefs' | jq -c 'map(.sectionName)')" '["'"$section"'",null]' || return 1
+  done
+}
+
+@test "blue-green-httproute: a gateway with a section_name gets it as the parentRef's sectionName" {
+  for section in https http; do
+    rendered=$(_render "$BLUE_GREEN" '. + {gateways: [{name: "gateway-internal", namespace: "gateways", section_name: "'"$section"'"}, {name: "partners", namespace: "edge"}]}')
+    assert_equal "$(echo "$rendered" | yq -N -o=json '.spec.parentRefs' | jq -c 'map(.sectionName)')" '["'"$section"'",null]' || return 1
+  done
+}

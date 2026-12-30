@@ -19,11 +19,14 @@ kubectl() {
 			return 1
 			;;
 		"get service")
-			if [[ "$*" == *"deployment_id=789011"* ]]; then
+			if [[ "$*" == *"nullplatform.io/stable-service=true"* ]]; then
+				return 0
+			elif [[ "$*" == *"deployment_id=789011"* ]]; then
 				cat <<'JSON'
 {"items":[
   {"metadata":{"name":"d-123456-789011"},"spec":{"ports":[{"port":8080}]}},
-  {"metadata":{"name":"d-123456-789011-grpc-9090"},"spec":{"ports":[{"port":9090}]}}
+  {"metadata":{"name":"d-123456-789011-grpc-9090"},"spec":{"ports":[{"port":9090}]}},
+  {"metadata":{"name":"d-123456-789011-http-8083"},"spec":{"ports":[{"port":8083}]}}
 ]}
 JSON
 			else
@@ -58,6 +61,8 @@ trap 'rm -rf "$NP_OUTPUT_DIR"' EXIT
 
 source "$ROOT/k8s/utils/get_config_value"
 source "$ROOT/k8s/deployment/build_context" > /dev/null
+# Lets a test patch the built context, e.g. a custom service_to_service_name.
+if [ -n "${GOLDEN_CONTEXT_PATCH:-}" ]; then CONTEXT="$(echo "$CONTEXT" | jq "$GOLDEN_CONTEXT_PATCH")"; fi
 
 ENRICHED_CONTEXT_DIR="$(mktemp -d)"
 trap 'rm -rf "$NP_OUTPUT_DIR" "$ENRICHED_CONTEXT_DIR"' EXIT
@@ -76,7 +81,8 @@ render() {
 	local name
 	name="$module-$(echo "$rest" | tr '/' '-')"
 	name="${name%.tpl}"
-	gomplate -c .="$ctx" --file "$ROOT/$tpl" --out "$OUT_DIR/$name"
+	gomplate -c .="$ctx" -t stable-metadata="$ROOT/k8s/deployment/templates/istio/service-to-service-metadata.tpl" \
+		--file "$ROOT/$tpl" --out "$OUT_DIR/$name"
 	touch "$OUT_DIR/$name"
 }
 
@@ -92,6 +98,9 @@ render k8s/deployment/templates/blue-green-ingress.yaml.tpl
 render k8s/deployment/templates/istio/service.yaml.tpl
 render k8s/deployment/templates/istio/initial-httproute.yaml.tpl
 render k8s/deployment/templates/istio/blue-green-httproute.yaml.tpl
+render k8s/deployment/templates/istio/service-to-service-service.yaml.tpl
+render k8s/deployment/templates/istio/service-to-service-initial-httproute.yaml.tpl
+render k8s/deployment/templates/istio/service-to-service-blue-green-httproute.yaml.tpl
 render k8s/deployment/templates/aro/initial-httproute.yaml.tpl
 render k8s/deployment/templates/aro/blue-green-httproute.yaml.tpl
 render scheduled_task/deployment/templates/deployment.yaml.tpl "$DEPLOYMENT_CONTEXT_FILE"

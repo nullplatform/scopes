@@ -58,6 +58,9 @@ spec:
       kind: Gateway
       name: {{ .name }}
       namespace: {{ .namespace }}
+  {{- if has . "section_name" }}
+      sectionName: {{ .section_name }}
+  {{- end }}
 {{- end }}
   rules:
     - backendRefs:
@@ -73,6 +76,12 @@ spec:
           name: {{ .names.deployment }}
           port: {{ .main_http_port }}
           weight: {{ .deployment.strategy_data.desired_switched_traffic }}
+      # Only the in-cluster routes may mark a request as internal
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            remove:
+              - x-nullplatform-source
       matches:
         - path:
             type: PathPrefix
