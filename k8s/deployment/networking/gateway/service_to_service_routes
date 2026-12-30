@@ -1,0 +1,34 @@
+#!/bin/bash
+
+# Prints "<route name>\t<port>" for each internal route of the scope's cluster-local URL:
+# the main HTTP port and every additional HTTP or GRPC port.
+service_to_service_routes() {
+  echo "$CONTEXT" | jq -r '(.names.stable_service) as $svc | (.main_http_port) as $main
+    | ["\($svc)-http-\($main)", $main], ((.scope.capabilities.additional_ports // [])[]
+        | select((.type == "HTTP" or .type == "GRPC") and .port != $main)
+        | ["\($svc)-\(.type | ascii_downcase)-\(.port)", .port])
+    | @tsv'
+}
+
+# Prints the path of the rendered ingress manifest; apply_templates moves it to apply/ once applied.
+ingress_manifest() {
+  local file="${INGRESS_FILE:-}"
+  [ -n "$file" ] || return 1
+  [ -f "$file" ] || file="$(dirname "$file")/apply/$(basename "$file")"
+  [ -f "$file" ] && echo "$file"
+}
+
+# True when cluster-local URL problems only warn (rollback): restoring the public route comes first.
+service_to_service_warn_only() {
+  [ "${SERVICE_TO_SERVICE_WARN_ONLY:-false}" = "true" ]
+}
+
+# Runs a command with its stdout in CMD_OUT and its stderr in CMD_ERR, so a warning never reaches jq.
+split_output() {
+  local err_file status=0
+  err_file=$(mktemp)
+  CMD_OUT=$("$@" 2>"$err_file") || status=$?
+  CMD_ERR=$(cat "$err_file")
+  rm -f "$err_file"
+  return "$status"
+}

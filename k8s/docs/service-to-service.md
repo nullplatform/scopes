@@ -20,7 +20,7 @@ Calls go through the scope's private Istio gateway and follow the same blue-gree
 - ExternalName does not remap ports: the gateway needs a listener for every port of the scope. The deployment fails naming the missing ones.
 - The objects carry `nullplatform.io/stable-service: "true"` and the scope labels, but no `deployment_id`, so they live as long as the scope's route: created by the initial deployment, updated by switch traffic, finalize and rollback, deleted with it.
 - The internal routes set `x-nullplatform-source: internal` and the scope's main route removes it, so the logs controller labels the request `traffic=internal` and callers outside the cluster cannot fake it.
-- Each object has its own template: `SERVICE_TO_SERVICE_SERVICE_PATH` (the Service), `INITIAL_SERVICE_TO_SERVICE_PATH` and `BLUE_GREEN_SERVICE_TO_SERVICE_PATH` (the internal routes), sharing the labels in `SERVICE_TO_SERVICE_METADATA_PATH`. `route_traffic` appends them to the scope's Istio routes, so apply, verify and cleanup see one file.
+- Each object has its own template: `SERVICE_TO_SERVICE_SERVICE_PATH` (the Service), `INITIAL_SERVICE_TO_SERVICE_PATH` and `BLUE_GREEN_SERVICE_TO_SERVICE_PATH` (the internal routes), sharing the labels in `SERVICE_TO_SERVICE_METADATA_PATH`. `route_traffic` appends them to the scope's Istio routes, so they are applied and verified together; `service_to_service_routes` lists the internal routes for validate, verify and cleanup.
 - The internal routes end in `-http-<port>` so the naming engine never mistakes them for the scope's main HTTPRoute.
 
 ## Gateway
@@ -42,8 +42,9 @@ The name is `{app}-{scope}`, trimmed to 63 characters with no id appended; once 
 | Condition | Result |
 |---|---|
 | Private gateway missing, or no `in-cluster-<port>` listener for a port | Deployment fails before applying, listing what is missing |
-| A Service with the URL's name exists and is not this scope's | Deployment fails; nothing is overwritten |
-| Disabled after being enabled, or a port removed | The objects no longer rendered keep serving the blue deployment during a blue-green and are deleted at finalize or rollback (at once on an initial deployment) |
+| A Service with the URL's name exists and is not this scope's | Deployment fails naming the owning scope; nothing is overwritten |
+| Any of the above during a rollback | Only warns: the public route is restored; the cluster-local URL, or the route of the affected port (also when the previous deployment has no Service for it), is left out |
+| Disabled after being enabled, or a port removed | The objects no longer rendered keep serving the blue deployment during a blue-green and are deleted at finalize or rollback, after the new routes reconcile (on an initial deployment, after its own) |
 | Deployment deleted | Its objects are deleted, whether the feature is on or off |
 | Finalize while a route of the scope (main or internal) still sends traffic to the previous deployment | Finalize fails before deleting it, naming the routes |
 | GRPC port of a deployment created before the feature was on with the default service template (its Service has no `appProtocol: grpc`) | gRPC calls to that deployment fail with `protocol error` until a newer deployment replaces it. The istio service template always sets it |

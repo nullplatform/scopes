@@ -3,6 +3,7 @@ include:
 configuration:
   INGRESS_TEMPLATE: "$INITIAL_INGRESS_PATH"
   SERVICE_TO_SERVICE_TEMPLATE: "$INITIAL_SERVICE_TO_SERVICE_PATH"
+  SERVICE_TO_SERVICE_WARN_ONLY: "true"
 trace:
   title: Roll back deployment
   flavors: ["$K8S_FLAVOR", "$DNS_TYPE", "@context:providers.scope-configurations.deployment.deployment_strategy"]
@@ -98,13 +99,20 @@ steps:
       ACTION: apply
       DRY_RUN: false
     post:
-      name: verify_networking_reconciliation
-      type: script
-      file: "$SERVICE_PATH/deployment/verify_networking_reconciliation"
-      configuration:
-        # Wait until the ALB routes exclusively to the deployment being restored before
-        # the failed deployment is deleted below. Weights cannot express this state.
-        EXPECT_SINGLE_TARGET_GROUP: true
+      name: post_apply_checks
+      type: workflow
+      steps:
+        - name: verify_networking_reconciliation
+          type: script
+          file: "$SERVICE_PATH/deployment/verify_networking_reconciliation"
+          configuration:
+            # Wait until the ALB routes exclusively to the deployment being restored before
+            # the failed deployment is deleted below. Weights cannot express this state.
+            EXPECT_SINGLE_TARGET_GROUP: true
+        - name: remove stale service-to-service objects
+          type: script
+          file: "$SERVICE_PATH/deployment/networking/gateway/cleanup_service_to_service"
+          trace: false
   - name: build deployment
     trace: false
     type: script

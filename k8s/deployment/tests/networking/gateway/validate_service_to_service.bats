@@ -7,6 +7,7 @@ setup() {
   export -f log
 
   export SCRIPT="$PROJECT_ROOT/k8s/deployment/networking/gateway/validate_gateways"
+  export INGRESS_FILE="$BATS_TEST_TMPDIR/ingress.yaml"
   export SCOPE_VISIBILITY="private"
   export INVALID_ADDITIONAL_GATEWAYS=""
   export KUBECTL_LOG="$BATS_TEST_TMPDIR/kubectl.log"
@@ -43,7 +44,7 @@ setup() {
         case "$STABLE_SERVICE_FIXTURE" in
           absent) echo "Error from server (NotFound): services \"$3\" not found" >&2; return 1 ;;
           ours) echo '{"metadata":{"labels":{"scope_id":"123","nullplatform.io/stable-service":"true"}}}' ;;
-          other-scope) echo '{"metadata":{"labels":{"scope_id":"999","nullplatform.io/stable-service":"true"}}}' ;;
+          other-scope) echo '{"metadata":{"labels":{"scope_id":"999","scope":"production","application":"payments","nullplatform.io/stable-service":"true"}}}' ;;
           foreign) echo '{"metadata":{"labels":{"app":"legacy"}}}' ;;
           forbidden) echo "Error from server (Forbidden): services \"$3\" is forbidden" >&2; return 1 ;;
         esac ;;
@@ -147,6 +148,7 @@ EOF
   expected=$(cat <<'EOF'
 get gateway gateway-internal -n gateways -o name
 get gateway gateway-internal -n gateways -o json
+get service checkout-api-production -n apps -o json
 EOF
 )
   assert_equal "$(cat "$KUBECTL_LOG")" "$expected"
@@ -211,13 +213,9 @@ EOF
 ✅ Gateway 'gateways/gateway-internal' exists
 ✅ All gateways exist: gateways/gateway-internal
 🔍 Validating cluster-local URL routing for checkout-api-production.apps.svc.cluster.local...
-❌ Service 'apps/checkout-api-production' already exists and is not this scope's cluster-local URL Service
-💡 Possible causes:
-   - Another scope renders the same name (same application and scope slugs in this Kubernetes namespace); it belongs to scope_id=999
-   - A Service with this name was created outside nullplatform
+❌ Cluster-local URL name 'checkout-api-production' is already used by scope 'production' of application 'payments' (scope_id=999)
 🔧 How to fix:
-   - Set a Cluster-local URL name in the scope's ADVANCED settings
-   - Or rename or delete the existing Service: kubectl get service checkout-api-production -n apps --show-labels
+   - Set a Cluster-local URL name in this scope's ADVANCED settings
 EOF
 )
   assert_equal "$output" "$expected"
@@ -235,12 +233,9 @@ EOF
 ✅ Gateway 'gateways/gateway-internal' exists
 ✅ All gateways exist: gateways/gateway-internal
 🔍 Validating cluster-local URL routing for checkout-api-production.apps.svc.cluster.local...
-❌ Service 'apps/checkout-api-production' already exists and is not this scope's cluster-local URL Service
-💡 Possible causes:
-   - Another scope renders the same name (same application and scope slugs in this Kubernetes namespace)
-   - A Service with this name was created outside nullplatform
+❌ Service 'apps/checkout-api-production' already exists and was not created by nullplatform
 🔧 How to fix:
-   - Set a Cluster-local URL name in the scope's ADVANCED settings
+   - Set a Cluster-local URL name in this scope's ADVANCED settings
    - Or rename or delete the existing Service: kubectl get service checkout-api-production -n apps --show-labels
 EOF
 )
@@ -354,13 +349,9 @@ EOF
 ✅ Gateway 'gateways/gateway-internal' exists
 ✅ All gateways exist: gateways/gateway-internal
 🔍 Validating cluster-local URL routing for checkout-api-production.apps.svc.cluster.local...
-❌ Service 'apps/checkout-api-production' already exists and is not this scope's cluster-local URL Service
-💡 Possible causes:
-   - Another scope renders the same name (same application and scope slugs in this Kubernetes namespace); it belongs to scope_id=999
-   - A Service with this name was created outside nullplatform
+❌ Cluster-local URL name 'checkout-api-production' is already used by scope 'production' of application 'payments' (scope_id=999)
 🔧 How to fix:
-   - Set a Cluster-local URL name in the scope's ADVANCED settings
-   - Or rename or delete the existing Service: kubectl get service checkout-api-production -n apps --show-labels
+   - Set a Cluster-local URL name in this scope's ADVANCED settings
 EOF
 )
   assert_equal "$output" "$expected"
@@ -374,7 +365,7 @@ np_scope_step_begin validate-service-to-service --title Validate cluster-local U
 np_scope_input service_to_service {"gateway":"gateways/gateway-internal","hostnames":["checkout-api-production.apps.svc.cluster.local"]}
 np_scope_consumes k8s-gateway:gateways/gateway-internal
 np_scope_failure StableServiceNameTaken
-np_scope_step_end 1 Service apps/checkout-api-production already exists
+np_scope_step_end 1 Cluster-local URL name checkout-api-production is already used by scope 'production' of application 'payments' (scope_id=999)
 EOF
 )
   assert_equal "$(cat "$TRACE_LOG")" "$expected"
@@ -393,14 +384,170 @@ EOF
 ✅ Gateway 'gateways/gateway-internal' exists
 ✅ All gateways exist: gateways/gateway-internal
 🔍 Validating cluster-local URL routing for checkout.apps.svc.cluster.local...
-❌ Service 'apps/checkout' already exists and is not this scope's cluster-local URL Service
-💡 Possible causes:
-   - The scope's Cluster-local URL name 'checkout' is already taken in this Kubernetes namespace
-   - A Service with this name was created outside nullplatform
+❌ Service 'apps/checkout' already exists and was not created by nullplatform
 🔧 How to fix:
-   - Choose another Cluster-local URL name in the scope's ADVANCED settings, or clear it to use the default
+   - Choose another Cluster-local URL name in this scope's ADVANCED settings, or clear it to use the default
    - Or rename or delete the existing Service: kubectl get service checkout -n apps --show-labels
 EOF
 )
   assert_equal "$output" "$expected"
+}
+
+@test "service_to_service: two scopes with the same custom Cluster-local URL name: the second one fails naming the first" {
+  export STABLE_SERVICE_FIXTURE="other-scope"
+  export CONTEXT=$(echo "$CONTEXT" | jq '.scope.capabilities.service_to_service_name = "checkout" | .names.stable_service = "checkout" | .service_to_service.hostnames = ["checkout.apps.svc.cluster.local"]')
+
+  run bash -c 'source "$SCRIPT"'
+
+  [ "$status" -eq 1 ]
+  local expected
+  expected=$(cat <<'EOF'
+🔍 Validating gateways referenced by the HTTPRoute...
+✅ Gateway 'gateways/gateway-internal' exists
+✅ All gateways exist: gateways/gateway-internal
+🔍 Validating cluster-local URL routing for checkout.apps.svc.cluster.local...
+❌ Cluster-local URL name 'checkout' is already used by scope 'production' of application 'payments' (scope_id=999)
+🔧 How to fix:
+   - Choose another Cluster-local URL name in this scope's ADVANCED settings
+EOF
+)
+  assert_equal "$output" "$expected"
+}
+
+@test "service_to_service: a kubectl warning on stderr does not break reading the gateway" {
+  kubectl() {
+    echo "Warning: client-side throttling" >&2
+    case "$2 $*" in
+      "gateway "*"-o name"*) echo "gateway.gateway.networking.k8s.io/$3" ;;
+      "gateway "*"-o json"*) jq -n --argjson names "$LISTENERS_FIXTURE" '{spec: {listeners: [$names[] | {name: .}]}}' ;;
+      "service "*) echo "Error from server (NotFound): services \"$3\" not found" >&2; return 1 ;;
+    esac
+  }
+  export -f kubectl
+
+  run bash -c 'source "$SCRIPT" 2>/dev/null'
+
+  [ "$status" -eq 0 ]
+  assert_contains "$output" "✅ Cluster-local URL ready: checkout-api-production.apps.svc.cluster.local through gateways/gateway-internal"
+}
+
+# Rollback: cluster-local URL problems only warn, so the public route is always restored.
+rollback_setup() {
+  export SERVICE_TO_SERVICE_WARN_ONLY=true
+  export MISSING_BACKENDS=""
+  cat > "$INGRESS_FILE" <<'YAML'
+kind: HTTPRoute
+metadata:
+  name: k-8-s-checkout-api-production-123-internal
+spec:
+  rules:
+    - backendRefs:
+        - name: d-123-1
+---
+kind: Service
+metadata:
+  name: checkout-api-production
+  labels:
+    nullplatform.io/stable-service: "true"
+---
+kind: HTTPRoute
+metadata:
+  name: checkout-api-production-http-8080
+  labels:
+    nullplatform.io/stable-service: "true"
+spec:
+  rules:
+    - backendRefs:
+        - name: d-123-1
+---
+kind: HTTPRoute
+metadata:
+  name: checkout-api-production-http-8081
+  labels:
+    nullplatform.io/stable-service: "true"
+spec:
+  rules:
+    - backendRefs:
+        - name: d-123-1-http-8081
+YAML
+  kubectl() {
+    echo "$*" >> "$KUBECTL_LOG"
+    case "$1 $2 $*" in
+      "get gateway "*"-o name"*) echo "gateway.gateway.networking.k8s.io/$3" ;;
+      "get gateway "*"-o json"*)
+        [ "$IN_CLUSTER_GATEWAY_FIXTURE" = "missing" ] && { echo "Error from server (NotFound): gateways \"$3\" not found" >&2; return 1; }
+        jq -n --argjson names "$LISTENERS_FIXTURE" '{spec: {listeners: [$names[] | {name: .}]}}' ;;
+      "get service "*"-o name"*)
+        [[ " $MISSING_BACKENDS " == *" $3 "* ]] && { echo "Error from server (NotFound): services \"$3\" not found" >&2; return 1; }
+        echo "service/$3" ;;
+      "get service "*)
+        [ "$STABLE_SERVICE_FIXTURE" = "other-scope" ] && { echo '{"metadata":{"labels":{"scope_id":"999","scope":"production","application":"payments","nullplatform.io/stable-service":"true"}}}'; return 0; }
+        echo "Error from server (NotFound): services \"$3\" not found" >&2; return 1 ;;
+    esac
+  }
+  export -f kubectl
+}
+
+manifest_names() {
+  yq -N '.kind + "/" + .metadata.name' "$INGRESS_FILE"
+}
+
+@test "service_to_service: a rollback without the private gateway warns and leaves the cluster-local URL out" {
+  rollback_setup
+  export IN_CLUSTER_GATEWAY_FIXTURE="missing"
+
+  run bash -c 'source "$SCRIPT"'
+
+  [ "$status" -eq 0 ]
+  assert_contains "$output" "⚠️  Private gateway 'gateways/gateway-internal' not found; rolling back without restoring the cluster-local URL"
+  assert_equal "$(manifest_names)" "HTTPRoute/k-8-s-checkout-api-production-123-internal"
+}
+
+@test "service_to_service: a rollback whose name belongs to another scope warns and applies none of its objects" {
+  rollback_setup
+  export STABLE_SERVICE_FIXTURE="other-scope"
+
+  run bash -c 'source "$SCRIPT"'
+
+  [ "$status" -eq 0 ]
+  assert_contains "$output" "⚠️  Cluster-local URL name 'checkout-api-production' is already used by scope 'production' of application 'payments' (scope_id=999); rolling back without restoring the cluster-local URL"
+  assert_equal "$(manifest_names)" "HTTPRoute/k-8-s-checkout-api-production-123-internal"
+  run grep -c '^delete' "$KUBECTL_LOG"
+  assert_equal "$output" "0"
+}
+
+@test "service_to_service: a rollback leaves out and deletes the route of a port without a listener" {
+  rollback_setup
+  export LISTENERS_FIXTURE='["in-cluster-8080"]'
+
+  run bash -c 'source "$SCRIPT"'
+
+  [ "$status" -eq 0 ]
+  assert_contains "$output" "⚠️  Gateway 'gateways/gateway-internal' has no listener for it; rolling back without the cluster-local route checkout-api-production-http-8081"
+  assert_equal "$(manifest_names)" "HTTPRoute/k-8-s-checkout-api-production-123-internal
+Service/checkout-api-production
+HTTPRoute/checkout-api-production-http-8080"
+  assert_equal "$(grep '^delete' "$KUBECTL_LOG")" "delete httproute -n apps --ignore-not-found -l nullplatform.io/stable-service=true,scope_id=123 --field-selector metadata.name=checkout-api-production-http-8081"
+}
+
+@test "service_to_service: a rollback leaves out and deletes the route whose previous Service is gone" {
+  rollback_setup
+  export MISSING_BACKENDS="d-123-1-http-8081"
+
+  run bash -c 'source "$SCRIPT"'
+
+  [ "$status" -eq 0 ]
+  assert_contains "$output" "⚠️  Service 'apps/d-123-1-http-8081' of the previous deployment not found; rolling back without the cluster-local route checkout-api-production-http-8081"
+  assert_equal "$(manifest_names)" "HTTPRoute/k-8-s-checkout-api-production-123-internal
+Service/checkout-api-production
+HTTPRoute/checkout-api-production-http-8080"
+  assert_equal "$(grep '^delete' "$KUBECTL_LOG")" "delete httproute -n apps --ignore-not-found -l nullplatform.io/stable-service=true,scope_id=123 --field-selector metadata.name=checkout-api-production-http-8081"
+}
+
+@test "service_to_service: only the rollback workflow only warns" {
+  local workflows="$PROJECT_ROOT/k8s/deployment/workflows"
+  assert_equal "$(yq '.configuration.SERVICE_TO_SERVICE_WARN_ONLY' "$workflows/rollback.yaml")" "true"
+  for wf in initial blue_green switch_traffic finalize delete; do
+    assert_equal "$(yq '.configuration.SERVICE_TO_SERVICE_WARN_ONLY' "$workflows/$wf.yaml")" "null" || return 1
+  done
 }

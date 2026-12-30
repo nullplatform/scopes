@@ -497,3 +497,31 @@ EOF
 )
   assert_equal "$(cat "$TRACE_LOG")" "$expected"
 }
+
+@test "verify_http_route_reconciliation: skips an internal HTTPRoute the rollback left out of the applied manifest" {
+  enable_service_to_service
+  single_gateway "$ACCEPTED" "$RESOLVED"
+  internal_route checkout-api-production-http-8080 "$ACCEPTED" "$RESOLVED"
+  mkdir -p "$BATS_TEST_TMPDIR/apply"
+  export INGRESS_FILE="$BATS_TEST_TMPDIR/ingress.yaml"
+  printf 'kind: HTTPRoute\nmetadata:\n  name: k-8-s-my-app-scope-123-internet-facing\n---\nkind: HTTPRoute\nmetadata:\n  name: checkout-api-production-http-8080\n' > "$BATS_TEST_TMPDIR/apply/ingress.yaml"
+
+  run_verify_routes
+
+  [ "$status" -eq 0 ]
+  assert_contains "$output" "📋 HTTPRoute: checkout-api-production-http-8080 |"
+  [[ "$output" != *"checkout-api-production-http-8081"* ]] || false
+}
+
+@test "verify_http_route_reconciliation: a rollback only warns when an internal HTTPRoute is rejected" {
+  enable_service_to_service
+  export SERVICE_TO_SERVICE_WARN_ONLY=true
+  single_gateway "$ACCEPTED" "$RESOLVED"
+  internal_route checkout-api-production-http-8080 "$ACCEPTED" "$RESOLVED"
+  internal_route checkout-api-production-http-8081 '{"type":"Accepted","status":"False","reason":"NoMatchingListenerHostname","message":"no listener matches"}' "$RESOLVED"
+
+  run_verify_routes
+
+  [ "$status" -eq 0 ]
+  assert_contains "$output" "⚠️  Cluster-local route checkout-api-production-http-8081 did not reconcile, continuing the rollback"
+}

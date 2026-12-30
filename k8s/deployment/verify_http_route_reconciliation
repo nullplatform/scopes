@@ -185,16 +185,24 @@ verify_httproute() {
 SCOPE_HTTPROUTE_NAME=$(echo "$CONTEXT" | jq -r '.names.scope_ingress')
 verify_httproute "$SCOPE_HTTPROUTE_NAME" verify-httproute
 
+source "$(dirname "${BASH_SOURCE[0]}")/networking/gateway/service_to_service_routes"
+
 INTERNAL_ROUTE_ITERATION=0
-for INTERNAL_ROUTE in $(echo "$CONTEXT" | jq -r '
-    if .service_to_service.enabled == true then
-      (.names.stable_service) as $svc | (.main_http_port) as $main
-      | "\($svc)-http-\($main)", ((.scope.capabilities.additional_ports // [])[]
-          | select((.type == "HTTP" or .type == "GRPC") and .port != $main)
-          | "\($svc)-\(.type | ascii_downcase)-\(.port)")
-    else empty end'); do
-    verify_httproute "$INTERNAL_ROUTE" verify-internal-httproute --iteration "$INTERNAL_ROUTE_ITERATION"
-    INTERNAL_ROUTE_ITERATION=$((INTERNAL_ROUTE_ITERATION + 1))
-done
+INTERNAL_ROUTES_MANIFEST=$(ingress_manifest)
+if [ "$(echo "$CONTEXT" | jq -r '.service_to_service.enabled // false')" = "true" ]; then
+    while IFS=$'\t' read -r INTERNAL_ROUTE _; do
+        # A rollback may leave a route out of the manifest; it is not applied, so there is nothing to wait for.
+        if [ -n "$INTERNAL_ROUTES_MANIFEST" ] && [ -z "$(ROUTE="$INTERNAL_ROUTE" yq ea -N 'select(.kind == "HTTPRoute" and .metadata.name == strenv(ROUTE)) | .metadata.name' "$INTERNAL_ROUTES_MANIFEST")" ]; then
+            continue
+        fi
+        if service_to_service_warn_only; then
+            ( verify_httproute "$INTERNAL_ROUTE" verify-internal-httproute --iteration "$INTERNAL_ROUTE_ITERATION" ) \
+                || log warn "⚠️  Cluster-local route $INTERNAL_ROUTE did not reconcile, continuing the rollback"
+        else
+            verify_httproute "$INTERNAL_ROUTE" verify-internal-httproute --iteration "$INTERNAL_ROUTE_ITERATION"
+        fi
+        INTERNAL_ROUTE_ITERATION=$((INTERNAL_ROUTE_ITERATION + 1))
+    done < <(service_to_service_routes)
+fi
 
 np_scope_explain --title "Verify networking" --what "HTTPRoute $SCOPE_HTTPROUTE_NAME reconciled — DNS routing verified"

@@ -6,13 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
-- k8s scopes on Istio can get a cluster-local URL, `{app}-{scope}.{namespace}.svc.cluster.local`, that other apps in the cluster call with the blue-green weights. Off by default: `gateway.service_to_service_enabled` in the container-orchestration provider. See `k8s/docs/service-to-service.md`
-- k8s scopes can set the name of their cluster-local URL in the scope form (ADVANCED → Cluster-local URL name)
-- k8s deployments with the istio service template always create a Service per additional HTTP and GRPC port
-- Fix: k8s deployments verify an HTTPRoute scope's routes whatever the DNS type; with `route53` they verified an Ingress and failed
-- k8s finalize fails, before deleting the previous deployment, if an HTTPRoute still sends it traffic
-- k8s HTTP metrics from Prometheus accept a `traffic` filter and group-by: `internal` (through the cluster-local URL) or `external`. Needs a logs controller that emits the `traffic` label and a gateway access log with the `traffic` field
-- k8s HTTPRoutes on Istio: the cluster-local routes set `x-nullplatform-source: internal` and the scope's main route removes it
+- k8s scopes on Istio can get a cluster-local URL, `{app}-{scope}.{namespace}.svc.cluster.local`, for other apps in the cluster to call them. Off by default, turned on in the container-orchestration provider
+- k8s HTTP metrics from Prometheus can be filtered and grouped by `traffic`: `internal` (cluster-local URL) or `external`
 - Fix: scope workflow traces no longer lose their sub-steps (403) with an account-level agent API key; events carry the deployment's or scope's NRN
 
 ## [1.25.1] - 2026-12-28

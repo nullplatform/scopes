@@ -124,6 +124,10 @@ steps:
             # Wait until the ALB routes exclusively to the new deployment before the
             # blue deployment is deleted below. Weights cannot express this state.
             EXPECT_SINGLE_TARGET_GROUP: true
+        - name: remove stale service-to-service objects
+          type: script
+          file: "$SERVICE_PATH/deployment/networking/gateway/cleanup_service_to_service"
+          trace: false
         - name: publish_alb_metrics
           trace: false
           type: script

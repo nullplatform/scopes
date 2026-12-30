@@ -185,8 +185,7 @@ EOF
 )
   assert_equal "$output" "$expected"
   assert_equal "$(cat "$BATS_TEST_TMPDIR/kubectl.log")" "get gateway gateway-public -n gateways -o name
-get gateway partners -n edge -o name
-get service,httproute -n  -l nullplatform.io/stable-service=true,scope_id=scope-123 -o jsonpath={range .items[*]}{.kind}/{.metadata.name}{\"\\n\"}{end}"
+get gateway partners -n edge -o name"
 }
 
 @test "route_traffic: fails when a gateway of the HTTPRoute does not exist" {
@@ -223,30 +222,14 @@ get service,httproute -n  -l nullplatform.io/stable-service=true,scope_id=scope-
   [[ "$output" != *"Validating gateways referenced by the HTTPRoute"* ]] || false
 }
 
-@test "route_traffic: keeps stale service-to-service objects while blue still serves" {
-  gomplate() {
-    while [[ $# -gt 0 ]]; do
-      case "$1" in
-        --out) printf 'apiVersion: gateway.networking.k8s.io/v1\nkind: HTTPRoute\n' > "$2"; shift 2 ;;
-        *) shift ;;
-      esac
-    done
-  }
-  kubectl() { echo "$*" >> "$BATS_TEST_TMPDIR/kubectl.log"; }
-  export -f gomplate kubectl
-  export CONTEXT='{"gateways": [{"name": "gateway-public", "namespace": "gateways"}]}'
-  export SERVICE_TO_SERVICE_KEEP_PREVIOUS=true
-
-  run bash "$PROJECT_ROOT/k8s/deployment/networking/gateway/route_traffic"
-
-  [ "$status" -eq 0 ]
-  local expected
-  expected=$(cat <<'EOF'
-get gateway gateway-public -n gateways -o name
-get service,httproute -n  -l nullplatform.io/stable-service=true,scope_id=scope-123 -o jsonpath={range .items[*]}{.kind}/{.metadata.name}{"\n"}{end}
-EOF
-)
-  assert_equal "$(cat "$BATS_TEST_TMPDIR/kubectl.log")" "$expected"
+@test "route_traffic: leaves the stale service-to-service objects to the step after the networking checks" {
+  local workflows="$PROJECT_ROOT/k8s/deployment/workflows" cleanup='$SERVICE_PATH/deployment/networking/gateway/cleanup_service_to_service'
+  for wf in initial switch_traffic finalize rollback; do
+    assert_equal "$(yq '[.. | select(has("steps")) | .steps[] | select(.name == "verify_networking_reconciliation" or .file == "'"$cleanup"'") | .name] | join(",")' "$workflows/$wf.yaml")" \
+      "verify_networking_reconciliation,remove stale service-to-service objects" || return 1
+  done
+  run grep -c cleanup_service_to_service "$PROJECT_ROOT/k8s/deployment/networking/gateway/route_traffic"
+  assert_equal "$output" "0"
 }
 
 @test "route_traffic: only blue-green start and switch keep the previous service-to-service state" {
@@ -285,7 +268,7 @@ s2s_setup() {
       esac
     done
     if [[ -n "$out_file" ]]; then printf 'kind: HTTPRoute\nmetadata:\n  name: main' > "$out_file"; return 0; fi
-    [[ -n "${S2S_GOMPLATE_FAIL:-}" ]] && { echo "boom"; return 1; }
+    [[ -n "${S2S_GOMPLATE_FAIL:-}" ]] && { echo "partial"; echo "boom" >&2; return 1; }
     [[ -n "${S2S_EMPTY:-}" ]] && { echo "  "; return 0; }
     echo "name: $(basename "$template_file")"
   }

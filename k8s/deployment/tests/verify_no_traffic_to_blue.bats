@@ -69,7 +69,7 @@ EOF
 }
 
 @test "verify_no_traffic_to_blue: warns and continues when the cluster cannot be read" {
-  kubectl() { echo "Forbidden"; return 1; }
+  kubectl() { echo "Forbidden" >&2; return 1; }
   export -f kubectl
 
   run bash "$SCRIPT"
@@ -82,4 +82,30 @@ EOF
   run bash -c "yq '.steps[].name' '$PROJECT_ROOT/k8s/deployment/workflows/finalize.yaml' | grep -A1 -x 'verify no traffic to previous deployment'"
   assert_equal "$output" "verify no traffic to previous deployment
 delete deployment"
+}
+
+@test "verify_no_traffic_to_blue: a kubectl warning on stderr does not reach jq" {
+  kubectl() {
+    echo "Warning: client-side throttling" >&2
+    case "$2" in
+      service) echo '{"items": [{"metadata": {"name": "d-123-1"}}]}' ;;
+      httproute) echo '{"items": []}' ;;
+    esac
+  }
+  export -f kubectl
+
+  run bash "$SCRIPT"
+
+  [ "$status" -eq 0 ]
+  assert_equal "$output" ""
+}
+
+@test "verify_no_traffic_to_blue: fails when it cannot read what kubectl returned" {
+  kubectl() { echo "not json"; }
+  export -f kubectl
+
+  run bash "$SCRIPT"
+
+  [ "$status" -eq 1 ]
+  assert_contains "$output" "❌ Could not read the routes and Services of deployment 1:"
 }

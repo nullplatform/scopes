@@ -11,6 +11,8 @@ setup() {
   export EXISTING_FIXTURE=""
   export LIST_FAILS=""
   export DELETE_FAILS=""
+  export INGRESS_FILE="$BATS_TEST_TMPDIR/ingress.yaml"
+  printf 'kind: HTTPRoute\n' > "$INGRESS_FILE"
 
   export CONTEXT='{
     "k8s_namespace": "apps",
@@ -24,11 +26,11 @@ setup() {
     echo "$*" >> "$KUBECTL_LOG"
     case "$1" in
       get)
-        [ -n "$LIST_FAILS" ] && { echo "Error from server (Forbidden): httproutes is forbidden"; return 1; }
+        [ -n "$LIST_FAILS" ] && { echo "Warning: client-side throttling"; echo "${LIST_ERROR:-Error from server (Forbidden): httproutes is forbidden}" >&2; return 1; }
         [ -n "$EXISTING_FIXTURE" ] && printf '%s\n' $EXISTING_FIXTURE
         return 0 ;;
       delete)
-        [ -n "$DELETE_FAILS" ] && { echo "Error from server (Forbidden): cannot delete"; return 1; }
+        [ -n "$DELETE_FAILS" ] && { echo "Error from server (Forbidden): cannot delete" >&2; return 1; }
         shift
         local object
         for object in "$@"; do
@@ -294,4 +296,74 @@ EOF
   [ "$status" -eq 0 ]
   assert_equal "$output" '📋 Keeping service/checkout-api-production httproute/checkout-api-production-http-8080 httproute/checkout-api-production-http-8081 until finalize or rollback, the previous deployment still serves through them'
   assert_equal "$(cat "$KUBECTL_LOG")" 'get service,httproute -n apps -l nullplatform.io/stable-service=true,scope_id=123 -o jsonpath={range .items[*]}{.kind}/{.metadata.name}{"\n"}{end}'
+}
+
+@test "cleanup_service_to_service: a deployment delete fails when it cannot list the objects, so the name is not left taken" {
+  export SERVICE_TO_SERVICE_REMOVE_ALL=true
+  export LIST_FAILS=1
+
+  run bash -c 'source "$SCRIPT"'
+
+  [ "$status" -eq 1 ]
+  local expected
+  expected=$(cat <<'EOF'
+❌ Could not list the scope's cluster-local URL objects: Error from server (Forbidden): httproutes is forbidden
+💡 Possible causes:
+   - The cluster API server is unreachable
+   - RBAC denies listing services or httproutes in namespace 'apps'
+🔧 How to fix:
+   - Verify RBAC: kubectl auth can-i list httproutes -n apps
+   - Or delete them by hand: kubectl delete service,httproute -n apps -l nullplatform.io/stable-service=true,scope_id=123
+EOF
+)
+  assert_equal "$output" "$expected"
+}
+
+@test "cleanup_service_to_service: a deployment delete without the HTTPRoute CRD has nothing to remove" {
+  export SERVICE_TO_SERVICE_REMOVE_ALL=true
+  export LIST_FAILS=1
+  export LIST_ERROR='error: the server doesn'"'"'t have a resource type "httproute"'
+
+  run bash -c 'source "$SCRIPT"'
+
+  [ "$status" -eq 0 ]
+  assert_equal "$output" ""
+}
+
+@test "cleanup_service_to_service: a rollback only warns when the delete fails" {
+  export EXISTING_FIXTURE="HTTPRoute/checkout-api-production-http-9000"
+  export DELETE_FAILS=1
+  export SERVICE_TO_SERVICE_WARN_ONLY=true
+
+  run bash -c 'source "$SCRIPT"'
+
+  [ "$status" -eq 0 ]
+  local expected
+  expected=$(cat <<'EOF'
+📝 Removing cluster-local URL objects this scope no longer renders: httproute/checkout-api-production-http-9000
+⚠️  Could not remove the stale cluster-local URL objects, continuing the rollback: Error from server (Forbidden): cannot delete
+EOF
+)
+  assert_equal "$output" "$expected"
+}
+
+@test "cleanup_service_to_service: does nothing for an Ingress scope" {
+  printf 'kind: Ingress\n' > "$INGRESS_FILE"
+  export EXISTING_FIXTURE="HTTPRoute/checkout-api-production-http-9000"
+
+  run bash -c 'source "$SCRIPT"'
+
+  [ "$status" -eq 0 ]
+  [ ! -f "$KUBECTL_LOG" ]
+}
+
+@test "cleanup_service_to_service: finds the manifest once apply_templates moved it to apply/" {
+  mkdir -p "$BATS_TEST_TMPDIR/apply"
+  mv "$INGRESS_FILE" "$BATS_TEST_TMPDIR/apply/"
+  export EXISTING_FIXTURE="HTTPRoute/checkout-api-production-http-9000"
+
+  run bash -c 'source "$SCRIPT"'
+
+  [ "$status" -eq 0 ]
+  assert_contains "$output" "✅ Removed stale cluster-local URL objects: httproute/checkout-api-production-http-9000"
 }

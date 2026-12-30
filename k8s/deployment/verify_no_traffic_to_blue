@@ -1,24 +1,33 @@
 #!/bin/bash
 
 verify_no_traffic_to_blue() {
-  local blue_id services routes offending
+  local blue_id services routes offending error_file
 
   [ -n "${INGRESS_TEMPLATE:-}" ] && grep -q '^kind: HTTPRoute' "$INGRESS_TEMPLATE" 2>/dev/null || return 0
   blue_id=$(echo "$CONTEXT" | jq -r '.scope.current_active_deployment // empty')
   [ -n "$blue_id" ] && [ "$blue_id" != "$DEPLOYMENT_ID" ] || return 0
 
-  if ! services=$(kubectl get service -n "$K8S_NAMESPACE" -l "deployment_id=$blue_id" -o json 2>&1) \
-    || ! routes=$(kubectl get httproute -n "$K8S_NAMESPACE" -l "scope_id=$SCOPE_ID" -o json 2>&1); then
-    log warn "⚠️  Could not check which routes still send traffic to deployment $blue_id, continuing: $services$routes"
+  error_file=$(mktemp)
+  if ! services=$(kubectl get service -n "$K8S_NAMESPACE" -l "deployment_id=$blue_id" -o json 2>"$error_file") \
+    || ! routes=$(kubectl get httproute -n "$K8S_NAMESPACE" -l "scope_id=$SCOPE_ID" -o json 2>"$error_file"); then
+    log warn "⚠️  Could not check which routes still send traffic to deployment $blue_id, continuing: $(cat "$error_file")"
+    rm -f "$error_file"
     return 0
   fi
+  rm -f "$error_file"
 
-  offending=$(jq -rn --argjson services "$services" --argjson routes "$routes" '
+  if ! offending=$(jq -rn --argjson services "$services" --argjson routes "$routes" '
     [$services.items[].metadata.name] as $blue
     | $routes.items[] | .metadata.name as $route
     | .spec.rules[]?.backendRefs[]?
     | select((.kind // "Service") == "Service" and (.group // "") == "" and (.name | IN($blue[])) and (.weight // 1) > 0)
-    | "\($route) → \(.name) (weight \(.weight // 1))"')
+    | "\($route) → \(.name) (weight \(.weight // 1))"' 2>&1); then
+    log error "❌ Could not read the routes and Services of deployment $blue_id: $offending"
+    log error "🔧 How to fix:"
+    log error "   • Inspect them: kubectl get httproute -n $K8S_NAMESPACE -l scope_id=$SCOPE_ID -o yaml"
+    np_scope_failure RoutesCheckFailed
+    exit 1
+  fi
 
   [ -n "$offending" ] || return 0
 

@@ -32,11 +32,13 @@ fi
 # nothing unless service-to-service is on, and only go with the Istio routes.
 for s2s_template in "${SERVICE_TO_SERVICE_SERVICE_PATH:-}" "${SERVICE_TO_SERVICE_TEMPLATE:-}"; do
   [[ -z "$s2s_template" || "$TEMPLATE" != */istio/* ]] && continue
-  if ! s2s_manifest=$(gomplate -c .="$CONTEXT_PATH" -t stable-metadata="$SERVICE_TO_SERVICE_METADATA_PATH" --file "$s2s_template" 2>&1); then
-    log error "❌ Failed to build the service-to-service template $s2s_template: $s2s_manifest"
-    rm -f "$CONTEXT_PATH"
+  s2s_error_file=$(mktemp)
+  if ! s2s_manifest=$(gomplate -c .="$CONTEXT_PATH" -t stable-metadata="$SERVICE_TO_SERVICE_METADATA_PATH" --file "$s2s_template" 2>"$s2s_error_file"); then
+    log error "❌ Failed to build the service-to-service template $s2s_template: $(cat "$s2s_error_file")"
+    rm -f "$CONTEXT_PATH" "$s2s_error_file"
     exit 1
   fi
+  rm -f "$s2s_error_file"
   if [[ -n "${s2s_manifest//[[:space:]]/}" ]]; then
     [[ -n "$(tail -c 1 "$INGRESS_FILE")" ]] && echo >> "$INGRESS_FILE"
     printf -- '---\n%s\n' "$s2s_manifest" >> "$INGRESS_FILE"
@@ -49,5 +51,4 @@ log info "✅ Ingress template created: $INGRESS_FILE"
 
 if grep -q '^kind: HTTPRoute' "$INGRESS_FILE"; then
   source "$SERVICE_PATH/deployment/networking/gateway/validate_gateways"
-  source "$SERVICE_PATH/deployment/networking/gateway/cleanup_service_to_service"
 fi
