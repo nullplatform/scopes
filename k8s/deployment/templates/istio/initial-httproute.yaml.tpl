@@ -58,6 +58,9 @@ spec:
       kind: Gateway
       name: {{ .name }}
       namespace: {{ .namespace }}
+  {{- if has . "section_name" }}
+      sectionName: {{ .section_name }}
+  {{- end }}
 {{- end }}
   rules:
     - backendRefs:

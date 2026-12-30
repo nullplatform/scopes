@@ -257,17 +257,24 @@ s2s_setup() {
   mkdir -p "$validate_gateways_stub"
   touch "$validate_gateways_stub/validate_gateways" "$validate_gateways_stub/cleanup_service_to_service"
   export SERVICE_PATH="$BATS_TEST_TMPDIR/k8s"
+  export LISTENERS_FIXTURE='["https"]'
+  kubectl() {
+    [ "$1 $2" = "get gateway" ] || return 0
+    jq -n --argjson names "$LISTENERS_FIXTURE" '{spec: {listeners: [$names[] | {name: .}]}}'
+  }
+  export -f kubectl
   # The main template goes to --out; the service-to-service ones to stdout, named after the file.
   gomplate() {
-    local template_file="" out_file=""
+    local template_file="" out_file="" context_file=""
     while [[ $# -gt 0 ]]; do
       case "$1" in
+        -c) context_file="${2#.=}"; shift 2 ;;
         --file) template_file="$2"; shift 2 ;;
         --out) out_file="$2"; shift 2 ;;
         *) shift ;;
       esac
     done
-    if [[ -n "$out_file" ]]; then printf 'kind: HTTPRoute\nmetadata:\n  name: main' > "$out_file"; return 0; fi
+    if [[ -n "$out_file" ]]; then cp "$context_file" "$BATS_TEST_TMPDIR/rendered-context.json"; printf 'kind: HTTPRoute\nmetadata:\n  name: main' > "$out_file"; return 0; fi
     [[ -n "${S2S_GOMPLATE_FAIL:-}" ]] && { echo "partial"; echo "boom" >&2; return 1; }
     [[ -n "${S2S_EMPTY:-}" ]] && { echo "  "; return 0; }
     echo "name: $(basename "$template_file")"
@@ -322,4 +329,43 @@ metadata:
 
   [ "$status" -eq 1 ]
   assert_contains "$output" "❌ Failed to build the service-to-service template $SERVICE_TO_SERVICE_SERVICE_PATH: boom"
+}
+
+@test "route_traffic: attaches the main route to the https listener of a gateway with in-cluster listeners" {
+  s2s_setup
+  export CONTEXT='{"gateways": [{"name": "gateway-private", "namespace": "gateways"}, {"name": "partners", "namespace": "edge"}]}'
+  kubectl() {
+    case "$3" in
+      gateway-private) echo '{"spec":{"listeners":[{"name":"http"},{"name":"https"},{"name":"in-cluster-8080"}]}}' ;;
+      partners) echo '{"spec":{"listeners":[{"name":"https"}]}}' ;;
+    esac
+  }
+  export -f kubectl
+
+  run bash "$PROJECT_ROOT/k8s/deployment/networking/gateway/route_traffic"
+
+  [ "$status" -eq 0 ]
+  assert_equal "$(jq -c '.gateways' "$BATS_TEST_TMPDIR/rendered-context.json")" '[{"name":"gateway-private","namespace":"gateways","section_name":"https"},{"name":"partners","namespace":"edge"}]'
+}
+
+@test "route_traffic: attaches the main route to the http listener when the gateway has no https one" {
+  s2s_setup
+  export CONTEXT='{"gateway_name": "gateway-private"}'
+  export LISTENERS_FIXTURE='["http","in-cluster-8080"]'
+
+  run bash "$PROJECT_ROOT/k8s/deployment/networking/gateway/route_traffic"
+
+  [ "$status" -eq 0 ]
+  assert_equal "$(jq -c '.gateways' "$BATS_TEST_TMPDIR/rendered-context.json")" '[{"name":"gateway-private","namespace":"gateways","section_name":"http"}]'
+}
+
+@test "route_traffic: leaves the main route without sectionName on a gateway without in-cluster listeners" {
+  s2s_setup
+  export CONTEXT='{"gateways": [{"name": "gateway-public", "namespace": "gateways"}]}'
+  export LISTENERS_FIXTURE='["http","https"]'
+
+  run bash "$PROJECT_ROOT/k8s/deployment/networking/gateway/route_traffic"
+
+  [ "$status" -eq 0 ]
+  assert_equal "$(jq -c '.gateways' "$BATS_TEST_TMPDIR/rendered-context.json")" '[{"name":"gateway-public","namespace":"gateways"}]'
 }

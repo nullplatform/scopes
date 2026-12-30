@@ -94,29 +94,41 @@ skip_service_to_service_route() {
   fi
 }
 
-drop_bare_name() {
-  log warn "⚠️  $1; the cluster-local URL works with '$2.$3' and longer names, not with '$2' alone"
-  BARE="$2" yq -i '(select(.metadata.labels["nullplatform.io/stable-service"] == "true" and .kind == "HTTPRoute") | .spec.hostnames) |= map(select(. != strenv(BARE)))' "$INGRESS_FILE"
+bare_name_taken() {
+  local reason="$1" bare="$2" namespace="$3" custom="$4"
+  if service_to_service_warn_only; then
+    log warn "⚠️  $reason; rolling back without '$bare', the cluster-local URL works with '$bare.$namespace' and longer names"
+    BARE="$bare" yq -i '(select(.metadata.labels["nullplatform.io/stable-service"] == "true" and .kind == "HTTPRoute") | .spec.hostnames) |= map(select(. != strenv(BARE)))' "$INGRESS_FILE"
+    return 0
+  fi
+  log error "❌ $reason"
+  log error "🔧 How to fix:"
+  if [ -n "$custom" ]; then
+    log error "   - Choose another Cluster-local URL name in this scope's ADVANCED settings"
+  else
+    log error "   - Set a Cluster-local URL name in this scope's ADVANCED settings"
+  fi
+  fail_gateway_validation StableServiceNameTaken "$reason"
 }
 
 check_bare_name() {
-  local bare="$1" namespace="$2" owner
+  local bare="$1" namespace="$2" custom="$3" owner
   if ! split_output kubectl get httproute -A -l nullplatform.io/stable-service=true -o json; then
-    drop_bare_name "Could not check whether another namespace uses '$bare': $CMD_ERR" "$bare" "$namespace"
+    bare_name_taken "Could not check whether another namespace uses the cluster-local URL name '$bare': $CMD_ERR" "$bare" "$namespace" "$custom"
     return 0
   fi
   owner=$(echo "$CMD_OUT" | jq -r --arg bare "$bare" --arg ns "$namespace" '[.items[]
     | select(.metadata.namespace != $ns and ((.spec.hostnames // []) | index($bare)))
     | "scope '\''\(.metadata.labels.scope // "?")'\'' of application '\''\(.metadata.labels.application // "?")'\'' (scope_id=\(.metadata.labels.scope_id // "?"), namespace \(.metadata.namespace))"][0] // ""')
   if [ -n "$owner" ]; then
-    drop_bare_name "'$bare' is already used by $owner" "$bare" "$namespace"
+    bare_name_taken "Cluster-local URL name '$bare' is already used by $owner" "$bare" "$namespace" "$custom"
   fi
 }
 
 validate_service_to_service() {
   local gateway_name gateway_namespace listener_prefix stable namespace scope_id fqdn custom_name
   local gateway_json listener route port owner owner_desc managed backend
-  local -a missing_listeners=() missing_routes=() outdated_listeners=() outdated_routes=()
+  local -a missing_listeners=() missing_routes=() outdated_routes=()
 
   gateway_name=$(echo "$CONTEXT" | jq -r '.service_to_service.gateway_name')
   gateway_namespace=$(echo "$CONTEXT" | jq -r '.service_to_service.gateway_namespace')
@@ -217,7 +229,6 @@ validate_service_to_service() {
       missing_listeners+=("$listener")
       missing_routes+=("$route")
     elif echo "$gateway_json" | jq -e --arg listener "$listener" 'any(.spec.listeners[]?; .name == $listener and (.hostname // "") != "")' >/dev/null; then
-      outdated_listeners+=("$listener")
       outdated_routes+=("$route")
     fi
   done < <(service_to_service_routes)
@@ -239,23 +250,14 @@ validate_service_to_service() {
     fi
   fi
 
-  if [ "${#outdated_listeners[@]}" -gt 0 ]; then
-    if service_to_service_warn_only; then
-      for route in "${outdated_routes[@]}"; do
-        skip_service_to_service_route "$route" "Its listener on gateway '$gateway_namespace/$gateway_name' only takes *.svc.cluster.local"
-      done
-    else
-      log error "❌ Gateway '$gateway_namespace/$gateway_name' listeners only take *.svc.cluster.local hostnames: ${outdated_listeners[*]}"
-      log error "💡 Possible causes:"
-      log error "   - The nullplatform-base chart is older than 2.48.0"
-      log error "🔧 How to fix:"
-      log error "   - Upgrade nullplatform-base to 2.48.0 or later (nullplatform_base_helm_version in the base tofu module)"
-      np_scope_output outdated_listeners "$(printf '%s\n' "${outdated_listeners[@]}" | jq -Rnc '[inputs]')"
-      fail_gateway_validation ListenerNeedsUpgrade "Gateway $gateway_namespace/$gateway_name listeners need nullplatform-base 2.48.0: ${outdated_listeners[*]}"
-    fi
-  fi
+  for route in "${outdated_routes[@]}"; do
+    log info "📋 $route keeps only the full name: its listener only takes *.svc.cluster.local (nullplatform-base before 2.48.0)"
+    ROUTE="$route" yq -i '(select(.kind == "HTTPRoute" and .metadata.name == strenv(ROUTE)) | .spec.hostnames) |= map(select(test("\\.svc\\.cluster\\.local$")))' "$INGRESS_FILE"
+  done
 
-  check_bare_name "$stable" "$namespace"
+  if [ -n "$(BARE="$stable" yq -N 'select(.metadata.labels["nullplatform.io/stable-service"] == "true" and .kind == "HTTPRoute") | .spec.hostnames[] | select(. == strenv(BARE))' "$INGRESS_FILE")" ]; then
+    check_bare_name "$stable" "$namespace" "$custom_name"
+  fi
 
   if service_to_service_warn_only; then
     while IFS=$'\t' read -r route backend; do

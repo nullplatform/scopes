@@ -8,6 +8,7 @@ setup() {
 
   export SCRIPT="$PROJECT_ROOT/k8s/deployment/networking/gateway/validate_gateways"
   export INGRESS_FILE="$BATS_TEST_TMPDIR/ingress.yaml"
+  : > "$INGRESS_FILE"
   export SCOPE_VISIBILITY="private"
   export INVALID_ADDITIONAL_GATEWAYS=""
   export KUBECTL_LOG="$BATS_TEST_TMPDIR/kubectl.log"
@@ -101,7 +102,6 @@ EOF
 get gateway gateway-internal -n gateways -o name
 get gateway gateway-internal -n gateways -o json
 get service checkout-api-production -n apps -o json
-get httproute -A -l nullplatform.io/stable-service=true -o json
 EOF
 )
   assert_equal "$(cat "$KUBECTL_LOG")" "$expected"
@@ -553,10 +553,33 @@ HTTPRoute/checkout-api-production-http-8080"
   done
 }
 
-@test "service_to_service: fails asking for chart 2.48.0 when a listener only takes *.svc.cluster.local" {
-  mock_tracing
-  export LISTENERS_FIXTURE='["in-cluster-8081"]'
+@test "service_to_service: a listener that only takes *.svc.cluster.local (chart before 2.48.0) keeps only the full name on its route" {
+  cat > "$INGRESS_FILE" <<'YAML'
+kind: HTTPRoute
+metadata:
+  name: checkout-api-production-http-8080
+  labels:
+    nullplatform.io/stable-service: "true"
+spec:
+  hostnames:
+    - checkout-api-production.apps.svc.cluster.local
+    - checkout-api-production.apps.svc
+    - checkout-api-production.apps
+    - checkout-api-production
+---
+kind: HTTPRoute
+metadata:
+  name: checkout-api-production-http-8081
+  labels:
+    nullplatform.io/stable-service: "true"
+spec:
+  hostnames:
+    - checkout-api-production.apps.svc.cluster.local
+    - checkout-api-production.apps.svc
+    - checkout-api-production.apps
+YAML
   kubectl() {
+    echo "$*" >> "$KUBECTL_LOG"
     case "$2 $*" in
       "gateway "*"-o name"*) echo "gateway.gateway.networking.k8s.io/$3" ;;
       "gateway "*"-o json"*) echo '{"spec":{"listeners":[{"name":"in-cluster-8080","hostname":"*.svc.cluster.local"},{"name":"in-cluster-8081"}]}}' ;;
@@ -567,22 +590,12 @@ HTTPRoute/checkout-api-production-http-8080"
 
   run bash -c 'source "$SCRIPT"'
 
-  [ "$status" -eq 1 ]
-  local expected
-  expected=$(cat <<'EOF'
-🔍 Validating gateways referenced by the HTTPRoute...
-✅ Gateway 'gateways/gateway-internal' exists
-✅ All gateways exist: gateways/gateway-internal
-🔍 Validating cluster-local URL routing for checkout-api-production.apps.svc.cluster.local...
-❌ Gateway 'gateways/gateway-internal' listeners only take *.svc.cluster.local hostnames: in-cluster-8080
-💡 Possible causes:
-   - The nullplatform-base chart is older than 2.48.0
-🔧 How to fix:
-   - Upgrade nullplatform-base to 2.48.0 or later (nullplatform_base_helm_version in the base tofu module)
-EOF
-)
-  assert_equal "$output" "$expected"
-  assert_contains "$(cat "$TRACE_LOG")" "np_scope_failure ListenerNeedsUpgrade"
+  [ "$status" -eq 0 ]
+  assert_contains "$output" "📋 checkout-api-production-http-8080 keeps only the full name: its listener only takes *.svc.cluster.local (nullplatform-base before 2.48.0)"
+  assert_equal "$(yq -N '.metadata.name + ": " + (.spec.hostnames | join(","))' "$INGRESS_FILE")" "checkout-api-production-http-8080: checkout-api-production.apps.svc.cluster.local
+checkout-api-production-http-8081: checkout-api-production.apps.svc.cluster.local,checkout-api-production.apps.svc,checkout-api-production.apps"
+  run grep -c "get httproute -A" "$KUBECTL_LOG"
+  assert_equal "$output" "0"
 }
 
 bare_setup() {
@@ -625,24 +638,36 @@ hostnames() {
   assert_equal "$(hostnames)" "checkout-api-production.apps.svc.cluster.local,checkout-api-production.apps,checkout-api-production"
 }
 
-@test "service_to_service: leaves out the bare name another namespace already uses, naming its scope" {
+@test "service_to_service: fails when another namespace already uses the bare name, naming its scope" {
   bare_setup
   export ROUTES_FIXTURE='{"items":[{"metadata":{"namespace":"payments","labels":{"scope_id":"999","scope":"production","application":"checkout-api"}},"spec":{"hostnames":["checkout-api-production.payments","checkout-api-production"]}}]}'
 
   run bash -c 'source "$SCRIPT"'
 
-  [ "$status" -eq 0 ]
-  assert_contains "$output" "⚠️  'checkout-api-production' is already used by scope 'production' of application 'checkout-api' (scope_id=999, namespace payments); the cluster-local URL works with 'checkout-api-production.apps' and longer names, not with 'checkout-api-production' alone"
-  assert_equal "$(hostnames)" "checkout-api-production.apps.svc.cluster.local,checkout-api-production.apps"
+  [ "$status" -eq 1 ]
+  assert_contains "$output" "❌ Cluster-local URL name 'checkout-api-production' is already used by scope 'production' of application 'checkout-api' (scope_id=999, namespace payments)
+🔧 How to fix:
+   - Set a Cluster-local URL name in this scope's ADVANCED settings"
 }
 
-@test "service_to_service: leaves out the bare name when it cannot check other namespaces" {
+@test "service_to_service: fails when it cannot check other namespaces for the bare name" {
   bare_setup
   export ROUTES_FORBIDDEN=1
 
   run bash -c 'source "$SCRIPT"'
 
+  [ "$status" -eq 1 ]
+  assert_contains "$output" "❌ Could not check whether another namespace uses the cluster-local URL name 'checkout-api-production': Error from server (Forbidden): httproutes is forbidden at the cluster scope"
+}
+
+@test "service_to_service: a rollback leaves out a bare name another namespace uses and only warns" {
+  bare_setup
+  export SERVICE_TO_SERVICE_WARN_ONLY=true
+  export ROUTES_FIXTURE='{"items":[{"metadata":{"namespace":"payments","labels":{"scope_id":"999","scope":"production","application":"checkout-api"}},"spec":{"hostnames":["checkout-api-production"]}}]}'
+
+  run bash -c 'source "$SCRIPT"'
+
   [ "$status" -eq 0 ]
-  assert_contains "$output" "⚠️  Could not check whether another namespace uses 'checkout-api-production': Error from server (Forbidden): httproutes is forbidden at the cluster scope"
+  assert_contains "$output" "⚠️  Cluster-local URL name 'checkout-api-production' is already used by scope 'production' of application 'checkout-api' (scope_id=999, namespace payments); rolling back without 'checkout-api-production', the cluster-local URL works with 'checkout-api-production.apps' and longer names"
   assert_equal "$(hostnames)" "checkout-api-production.apps.svc.cluster.local,checkout-api-production.apps"
 }
