@@ -22,6 +22,7 @@ spec:
     - checkout-api-production.nullplatform.svc.cluster.local
     - checkout-api-production.nullplatform.svc
     - checkout-api-production.nullplatform
+    - checkout-api-production
   parentRefs:
     - group: gateway.networking.k8s.io
       kind: Gateway
@@ -69,6 +70,7 @@ spec:
     - checkout-api-production.nullplatform.svc.cluster.local
     - checkout-api-production.nullplatform.svc
     - checkout-api-production.nullplatform
+    - checkout-api-production
   parentRefs:
     - group: gateway.networking.k8s.io
       kind: Gateway
@@ -116,6 +118,7 @@ spec:
     - checkout-api-production.nullplatform.svc.cluster.local
     - checkout-api-production.nullplatform.svc
     - checkout-api-production.nullplatform
+    - checkout-api-production
   parentRefs:
     - group: gateway.networking.k8s.io
       kind: Gateway
@@ -163,6 +166,7 @@ spec:
     - checkout-api-production.nullplatform.svc.cluster.local
     - checkout-api-production.nullplatform.svc
     - checkout-api-production.nullplatform
+    - checkout-api-production
   parentRefs:
     - group: gateway.networking.k8s.io
       kind: Gateway

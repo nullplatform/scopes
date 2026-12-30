@@ -6,7 +6,7 @@ A k8s scope on the Istio HTTPRoute templates can get a cluster-local URL that ot
 http://{app}-{scope}.{k8s namespace}.svc.cluster.local:{main_http_port}
 ```
 
-`{app}-{scope}.{k8s namespace}.svc` and `{app}-{scope}.{k8s namespace}` work too, with `nullplatform-base` 2.48.0 or later.
+`{app}-{scope}.{k8s namespace}.svc`, `{app}-{scope}.{k8s namespace}` and `{app}-{scope}` work too. Needs `nullplatform-base` 2.48.0 or later.
 
 Calls go through the scope's private Istio gateway and follow the same blue-green weights as the scope's public or private route. No sidecars, VirtualServices or DestinationRules. Off by default; with it off the scope renders exactly what it did before.
 
@@ -27,9 +27,9 @@ Calls go through the scope's private Istio gateway and follow the same blue-gree
 
 ## Gateway
 
-The scope's private gateway, the one its private ingress uses, also for public scopes. The base chart always adds HTTP listeners `in-cluster-<port>` to it, one per port in `gateway.inCluster.ports` (tofu `gateway_in_cluster_ports`, default `[8080]`).
+The scope's private gateway, the one its private ingress uses, also for public scopes. The base chart always adds HTTP listeners `in-cluster-<port>` to it, one per port in `gateway.inCluster.ports` (tofu `gateway_in_cluster_ports`, default `[8080]`). They take any host; only the agent may attach routes to them (`gateway.inCluster.routeAttachment`, Deny by default).
 
-- Hostnames: `<svc>.<ns>.svc.cluster.local`, `<svc>.<ns>.svc` and `<svc>.<ns>`. A listener with a hostname (`*.svc.cluster.local`: charts before 2.48.0, or `in-cluster-80` next to the `http` listener) only takes the full name, so the deployment drops the short ones from that port's route. The bare `<svc>` is not supported: a shared gateway cannot tell the caller's namespace.
+- Hostnames: the scope decides them: `<svc>.<ns>.svc.cluster.local`, `<svc>.<ns>.svc`, `<svc>.<ns>` and `<svc>`. `<svc>.<ns>*` are unique because the Service is. The gateway cannot tell the caller's namespace, so if another namespace's route already uses the bare `<svc>`, the deployment leaves it out and warns.
 - In-cluster calls share the Envoy pods of the private ingress.
 - With `gateway.useClusterIP: false` the gateway's Service is a LoadBalancer, so the `in-cluster-<port>` ports are also open on the internal load balancer.
 
@@ -44,6 +44,7 @@ The name is `{app}-{scope}`, trimmed to 63 characters with no id appended; once 
 | Condition | Result |
 |---|---|
 | Private gateway missing, or no `in-cluster-<port>` listener for a port | Deployment fails before applying, listing what is missing |
+| `in-cluster-<port>` listener with a hostname (chart before 2.48.0) | Deployment fails asking to upgrade the chart |
 | A Service with the URL's name exists and is not this scope's | Deployment fails naming the owning scope; nothing is overwritten |
 | Any of the above during a rollback | Only warns: the public route is restored; the cluster-local URL, or the route of the affected port (also when the previous deployment has no Service for it), is left out |
 | Disabled after being enabled, or a port removed | The objects no longer rendered keep serving the blue deployment during a blue-green and are deleted at finalize or rollback, after the new routes reconcile (on an initial deployment, after its own) |
@@ -52,7 +53,7 @@ The name is `{app}-{scope}`, trimmed to 63 characters with no id appended; once 
 | GRPC port of a deployment created before the feature was on with the default service template (its Service has no `appProtocol: grpc`) | gRPC calls to that deployment fail with `protocol error` until a newer deployment replaces it. The istio service template always sets it |
 | Feature turned on while the blue deployment has no per-port Services (created with the istio service template before this release) | That blue-green sends the additional ports 100% to green; the main port follows the switch |
 
-The agent needs `get` on `gateways` in the gateway namespace and `get`/`list`/`delete` on `services` and `httproutes` in the scope's namespace.
+The agent needs `get` on `gateways` in the gateway namespace, `get`/`list`/`delete` on `services` and `httproutes` in the scope's namespace, and `list` on `httproutes` in all namespaces for the bare-name check (without it, the bare name is left out).
 
 ## Downgrading
 

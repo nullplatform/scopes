@@ -23,6 +23,7 @@ spec:
     - checkout.nullplatform.svc.cluster.local
     - checkout.nullplatform.svc
     - checkout.nullplatform
+    - checkout
   parentRefs:
     - group: gateway.networking.k8s.io
       kind: Gateway
@@ -76,6 +77,7 @@ spec:
     - checkout.nullplatform.svc.cluster.local
     - checkout.nullplatform.svc
     - checkout.nullplatform
+    - checkout
   parentRefs:
     - group: gateway.networking.k8s.io
       kind: Gateway
@@ -129,6 +131,7 @@ spec:
     - checkout.nullplatform.svc.cluster.local
     - checkout.nullplatform.svc
     - checkout.nullplatform
+    - checkout
   parentRefs:
     - group: gateway.networking.k8s.io
       kind: Gateway
@@ -182,6 +185,7 @@ spec:
     - checkout.nullplatform.svc.cluster.local
     - checkout.nullplatform.svc
     - checkout.nullplatform
+    - checkout
   parentRefs:
     - group: gateway.networking.k8s.io
       kind: Gateway

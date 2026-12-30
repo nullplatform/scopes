@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
-- k8s scopes on Istio can get a cluster-local URL, `{app}-{scope}.{namespace}.svc.cluster.local` (also `.{namespace}.svc` and `.{namespace}` with `nullplatform-base` 2.48.0), for other apps in the cluster to call them. Off by default, turned on in the container-orchestration provider
+- k8s scopes on Istio can get a cluster-local URL, `{app}-{scope}.{namespace}.svc.cluster.local` (also `.{namespace}.svc`, `.{namespace}` and `{app}-{scope}` alone; needs `nullplatform-base` 2.48.0), for other apps in the cluster to call them. Off by default, turned on in the container-orchestration provider
 - k8s HTTP metrics from Prometheus can be filtered and grouped by `traffic`: `internal` (cluster-local URL) or `external`
 - Fix: scope workflow traces no longer lose their sub-steps (403) with an account-level agent API key; events carry the deployment's or scope's NRN
 

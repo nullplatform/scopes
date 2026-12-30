@@ -34,7 +34,7 @@ resolve_service_to_service() {
         gateway_namespace: .gateway_namespace,
         gateway_host: "\($gw)-istio.\(.gateway_namespace).svc.cluster.local",
         listener_prefix: "in-cluster-",
-        hostnames: ["\($svc).\(.k8s_namespace).svc.cluster.local", "\($svc).\(.k8s_namespace).svc", "\($svc).\(.k8s_namespace)"]
+        hostnames: ["\($svc).\(.k8s_namespace).svc.cluster.local", "\($svc).\(.k8s_namespace).svc", "\($svc).\(.k8s_namespace)", $svc]
       }'
 }
 

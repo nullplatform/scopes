@@ -101,6 +101,7 @@ EOF
 get gateway gateway-internal -n gateways -o name
 get gateway gateway-internal -n gateways -o json
 get service checkout-api-production -n apps -o json
+get httproute -A -l nullplatform.io/stable-service=true -o json
 EOF
 )
   assert_equal "$(cat "$KUBECTL_LOG")" "$expected"
@@ -552,26 +553,9 @@ HTTPRoute/checkout-api-production-http-8080"
   done
 }
 
-@test "service_to_service: a listener that only takes *.svc.cluster.local keeps only the full name on its route" {
-  cat > "$INGRESS_FILE" <<'YAML'
-kind: HTTPRoute
-metadata:
-  name: checkout-api-production-http-8080
-spec:
-  hostnames:
-    - checkout-api-production.apps.svc.cluster.local
-    - checkout-api-production.apps.svc
-    - checkout-api-production.apps
----
-kind: HTTPRoute
-metadata:
-  name: checkout-api-production-http-8081
-spec:
-  hostnames:
-    - checkout-api-production.apps.svc.cluster.local
-    - checkout-api-production.apps.svc
-    - checkout-api-production.apps
-YAML
+@test "service_to_service: fails asking for chart 2.48.0 when a listener only takes *.svc.cluster.local" {
+  mock_tracing
+  export LISTENERS_FIXTURE='["in-cluster-8081"]'
   kubectl() {
     case "$2 $*" in
       "gateway "*"-o name"*) echo "gateway.gateway.networking.k8s.io/$3" ;;
@@ -583,7 +567,82 @@ YAML
 
   run bash -c 'source "$SCRIPT"'
 
+  [ "$status" -eq 1 ]
+  local expected
+  expected=$(cat <<'EOF'
+🔍 Validating gateways referenced by the HTTPRoute...
+✅ Gateway 'gateways/gateway-internal' exists
+✅ All gateways exist: gateways/gateway-internal
+🔍 Validating cluster-local URL routing for checkout-api-production.apps.svc.cluster.local...
+❌ Gateway 'gateways/gateway-internal' listeners only take *.svc.cluster.local hostnames: in-cluster-8080
+💡 Possible causes:
+   - The nullplatform-base chart is older than 2.48.0
+🔧 How to fix:
+   - Upgrade nullplatform-base to 2.48.0 or later (nullplatform_base_helm_version in the base tofu module)
+EOF
+)
+  assert_equal "$output" "$expected"
+  assert_contains "$(cat "$TRACE_LOG")" "np_scope_failure ListenerNeedsUpgrade"
+}
+
+bare_setup() {
+  cat > "$INGRESS_FILE" <<'YAML'
+kind: HTTPRoute
+metadata:
+  name: checkout-api-production-http-8080
+  labels:
+    nullplatform.io/stable-service: "true"
+spec:
+  hostnames:
+    - checkout-api-production.apps.svc.cluster.local
+    - checkout-api-production.apps
+    - checkout-api-production
+YAML
+  kubectl() {
+    case "$1 $2 $*" in
+      "get gateway "*"-o name"*) echo "gateway.gateway.networking.k8s.io/$3" ;;
+      "get gateway "*"-o json"*) jq -n --argjson names "$LISTENERS_FIXTURE" '{spec: {listeners: [$names[] | {name: .}]}}' ;;
+      "get httproute "*)
+        [ -n "${ROUTES_FORBIDDEN:-}" ] && { echo "Error from server (Forbidden): httproutes is forbidden at the cluster scope" >&2; return 1; }
+        echo "${ROUTES_FIXTURE:-{\"items\":[]}}" ;;
+      "get service "*) echo "Error from server (NotFound): services \"$3\" not found" >&2; return 1 ;;
+    esac
+  }
+  export -f kubectl
+}
+
+hostnames() {
+  yq -N '.spec.hostnames | join(",")' "$INGRESS_FILE"
+}
+
+@test "service_to_service: keeps the bare name when no other namespace uses it" {
+  bare_setup
+  export ROUTES_FIXTURE='{"items":[{"metadata":{"namespace":"apps","labels":{"scope_id":"123"}},"spec":{"hostnames":["checkout-api-production"]}}]}'
+
+  run bash -c 'source "$SCRIPT"'
+
   [ "$status" -eq 0 ]
-  assert_equal "$(yq -N '.metadata.name + ": " + (.spec.hostnames | join(","))' "$INGRESS_FILE")" "checkout-api-production-http-8080: checkout-api-production.apps.svc.cluster.local
-checkout-api-production-http-8081: checkout-api-production.apps.svc.cluster.local,checkout-api-production.apps.svc,checkout-api-production.apps"
+  assert_equal "$(hostnames)" "checkout-api-production.apps.svc.cluster.local,checkout-api-production.apps,checkout-api-production"
+}
+
+@test "service_to_service: leaves out the bare name another namespace already uses, naming its scope" {
+  bare_setup
+  export ROUTES_FIXTURE='{"items":[{"metadata":{"namespace":"payments","labels":{"scope_id":"999","scope":"production","application":"checkout-api"}},"spec":{"hostnames":["checkout-api-production.payments","checkout-api-production"]}}]}'
+
+  run bash -c 'source "$SCRIPT"'
+
+  [ "$status" -eq 0 ]
+  assert_contains "$output" "⚠️  'checkout-api-production' is already used by scope 'production' of application 'checkout-api' (scope_id=999, namespace payments); the cluster-local URL works with 'checkout-api-production.apps' and longer names, not with 'checkout-api-production' alone"
+  assert_equal "$(hostnames)" "checkout-api-production.apps.svc.cluster.local,checkout-api-production.apps"
+}
+
+@test "service_to_service: leaves out the bare name when it cannot check other namespaces" {
+  bare_setup
+  export ROUTES_FORBIDDEN=1
+
+  run bash -c 'source "$SCRIPT"'
+
+  [ "$status" -eq 0 ]
+  assert_contains "$output" "⚠️  Could not check whether another namespace uses 'checkout-api-production': Error from server (Forbidden): httproutes is forbidden at the cluster scope"
+  assert_equal "$(hostnames)" "checkout-api-production.apps.svc.cluster.local,checkout-api-production.apps"
 }
