@@ -145,7 +145,6 @@ if [[ -n "${METRIC:-}" ]]; then
   export METRIC_NAME="$METRIC"
 fi
 
-# The UI sends filters as an object; validated by the source that uses it.
 TRAFFIC=$(echo "$CONTEXT" | jq -r '(.arguments.filters | objects | .traffic) // .arguments.traffic // empty')
 
 export METRICS_SOURCE

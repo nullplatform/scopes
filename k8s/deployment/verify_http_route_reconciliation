@@ -191,7 +191,6 @@ INTERNAL_ROUTE_ITERATION=0
 INTERNAL_ROUTES_MANIFEST=$(ingress_manifest)
 if [ "$(echo "$CONTEXT" | jq -r '.service_to_service.enabled // false')" = "true" ]; then
     while IFS=$'\t' read -r INTERNAL_ROUTE _; do
-        # A rollback may leave a route out of the manifest; it is not applied, so there is nothing to wait for.
         if [ -n "$INTERNAL_ROUTES_MANIFEST" ] && [ -z "$(ROUTE="$INTERNAL_ROUTE" yq ea -N 'select(.kind == "HTTPRoute" and .metadata.name == strenv(ROUTE)) | .metadata.name' "$INTERNAL_ROUTES_MANIFEST")" ]; then
             continue
         fi

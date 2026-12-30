@@ -3,7 +3,7 @@
 source "$(dirname "${BASH_SOURCE[0]}")/service_to_service_routes"
 
 cleanup_service_to_service() {
-  local namespace scope_id existing rendered stale delete_output remove_all="${SERVICE_TO_SERVICE_REMOVE_ALL:-false}"
+  local namespace scope_id existing rendered="" stale delete_output remove_all="${SERVICE_TO_SERVICE_REMOVE_ALL:-false}"
   local -a stale_objects=()
 
   if [ "$remove_all" != "true" ] && ! grep -q '^kind: HTTPRoute' "$(ingress_manifest || echo "${INGRESS_TEMPLATE:-/dev/null}")" 2>/dev/null; then
@@ -16,7 +16,6 @@ cleanup_service_to_service() {
   if ! split_output kubectl get service,httproute -n "$namespace" \
     -l "nullplatform.io/stable-service=true,scope_id=$scope_id" \
     -o jsonpath='{range .items[*]}{.kind}/{.metadata.name}{"\n"}{end}'; then
-    # Without the HTTPRoute CRD no cluster-local URL was ever created.
     if echo "$CMD_ERR" | grep -q "doesn't have a resource type \"httproute\""; then
       return 0
     fi
@@ -55,7 +54,6 @@ cleanup_service_to_service() {
     log warn "⚠️  Cluster-local URLs are off for this scope, but it still has: ${stale_objects[*]}"
   fi
 
-  # Blue still serves during a blue-green: the stale objects go at finalize or rollback.
   if [ "${SERVICE_TO_SERVICE_KEEP_PREVIOUS:-false}" = "true" ]; then
     log info "📋 Keeping ${stale_objects[*]} until finalize or rollback, the previous deployment still serves through them"
     return 0
@@ -65,7 +63,6 @@ cleanup_service_to_service() {
   log info "📝 Removing cluster-local URL objects this scope no longer renders: ${stale_objects[*]}"
 
   if ! split_output kubectl delete "${stale_objects[@]}" -n "$namespace" --ignore-not-found; then
-    # A rollback only warns: restoring the public route matters more than a leftover object.
     if service_to_service_warn_only; then
       log warn "⚠️  Could not remove the stale cluster-local URL objects, continuing the rollback: $CMD_ERR"
       np_scope_step_end 0

@@ -28,8 +28,6 @@ if ! gomplate -c .="$CONTEXT_PATH" \
     exit 1
 fi
 
-# The cluster-local Service and routes have their own templates; they render
-# nothing unless service-to-service is on, and only go with the Istio routes.
 for s2s_template in "${SERVICE_TO_SERVICE_SERVICE_PATH:-}" "${SERVICE_TO_SERVICE_TEMPLATE:-}"; do
   [[ -z "$s2s_template" || "$TEMPLATE" != */istio/* ]] && continue
   s2s_error_file=$(mktemp)
