@@ -25,40 +25,26 @@ diagnose_folders() {
 # =============================================================================
 # dns
 # =============================================================================
-@test "base k8s scope create workflow declares 'create dns' step" {
-  run grep -A 2 "name: create dns" "$BASE/scope/workflows/create.yaml"
+@test "base k8s workflows declare the DNS steps" {
+  for action in create delete; do
+    run grep -A 2 "name: $action dns" "$BASE/scope/workflows/$action.yaml"
 
-  assert_equal "$status" "0"
-  assert_contains "$output" "networking/dns/manage_dns"
-}
+    assert_equal "$status" "0"
+    assert_contains "$output" "networking/dns/manage_dns"
+  done
 
-@test "base k8s scope update workflow includes the create one" {
+  # update takes its DNS step from create.
   run grep -F '$SERVICE_PATH/scope/workflows/create.yaml' "$BASE/scope/workflows/update.yaml"
-
   assert_equal "$status" "0"
 }
 
-@test "base k8s scope delete workflow declares 'delete dns' step" {
-  run grep -A 2 "name: delete dns" "$BASE/scope/workflows/delete.yaml"
-
-  assert_equal "$status" "0"
-  assert_contains "$output" "networking/dns/manage_dns"
-}
-
-@test "ocp scope create and update overlays skip 'create dns'" {
-  for workflow in create update; do
-    run grep -A 1 "name: create dns" "$OVERLAY/scope/workflows/$workflow.yaml"
+@test "ocp overlays skip the DNS steps" {
+  for step in create:create update:create delete:delete; do
+    run grep -A 1 "name: ${step#*:} dns" "$OVERLAY/scope/workflows/${step%:*}.yaml"
 
     assert_equal "$status" "0"
     assert_contains "$output" "action: skip"
   done
-}
-
-@test "ocp scope delete overlay skips 'delete dns'" {
-  run grep -A 1 "name: delete dns" "$OVERLAY/scope/workflows/delete.yaml"
-
-  assert_equal "$status" "0"
-  assert_contains "$output" "action: skip"
 }
 
 # =============================================================================

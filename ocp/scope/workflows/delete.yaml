@@ -1,5 +1,5 @@
 steps:
-  # No DNS record was created for the scope, so there is none to delete.
+  # The scope has no DNS record of its own.
   - name: networking
     type: workflow
     steps:

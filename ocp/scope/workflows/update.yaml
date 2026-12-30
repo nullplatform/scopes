@@ -1,5 +1,5 @@
 steps:
-  # The router already answers for *.<apps domain>: a scope needs no DNS record of its own.
+  # The router's wildcard already covers the scope.
   - name: networking
     type: workflow
     steps:

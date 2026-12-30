@@ -1,16 +1,8 @@
-# The categories this flavor actually uses. As in onprem/values.yaml, the CLI
-# concatenates them onto the base list instead of replacing it.
-provider_categories:
-  - container-orchestration
-  - scope-configurations
-
 configuration:
-  # The OpenShift router already answers for *.<apps domain>, so scopes get no DNS
-  # record of their own: ocp/scope/workflows skips the DNS steps. Any value other
-  # than route53, azure and external_dns also skips the checks that belong to them.
+  # The router's wildcard covers every scope, so ocp/scope/workflows skips the DNS
+  # steps. This value also skips the route53, azure and external_dns checks.
   DNS_TYPE: openshift_router
   K8S_FLAVOR: ocp
-  USE_ACCOUNT_SLUG: false
   IMAGE_PULL_SECRETS:
     ENABLED: true
     SECRETS:

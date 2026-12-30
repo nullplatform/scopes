@@ -1,5 +1,5 @@
 steps:
-  # diagnose/networking only knows Ingresses: a scope published with a Route would always fail it.
+  # Without diagnose/networking: it only checks Ingresses, so it always fails with a Route.
   - name: diagnose
     type: executor
     folders:

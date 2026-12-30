@@ -115,7 +115,7 @@ Every tag publishes a new revision of the four packages from this repository: [`
 
 ### OpenShift
 
-`np-containers-ocp` publishes each scope with a Route on the cluster's apps domain. The router terminates TLS with its own certificate and redirects HTTP to HTTPS. Scopes get no DNS record, so the router's wildcard record and certificate must cover `<scope>.<domain name>`: set `networking.domain_name` in the scope configuration to the apps domain (e.g. `apps.example.com`). ARO clusters that publish their scopes in Azure DNS keep using `np-containers`.
+`np-containers-ocp` publishes each scope with a Route: the router terminates TLS with its own certificate and redirects HTTP to HTTPS. Set `networking.domain_name` in the scope configuration to the cluster's apps domain (e.g. `apps.example.com`): scopes get no DNS record, so the router's wildcard record and certificate must cover them. ARO clusters that publish their scopes in Azure DNS keep using `np-containers`.
 
 The agent's environment takes precedence over `ocp/values.yaml`, and tofu-modules' `nullplatform/agent` injects the Istio templates by default, so set these in the module too:
 
@@ -126,7 +126,7 @@ The agent's environment takes precedence over `ocp/values.yaml`, and tofu-module
   extra_envs              = { K8S_FLAVOR = "ocp" }
 ```
 
-The agent chart already grants the permissions on `routes` and `routes/custom-host` (`route.openshift.io`) that this needs.
+The agent chart already grants the permissions on Routes that this needs.
 
 ## Installing a Custom Scope
 
