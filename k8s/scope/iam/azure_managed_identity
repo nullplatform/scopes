@@ -75,13 +75,13 @@ _azure_mi_call_failed() {
 
 _azure_mi_owned_by() {
   local tags
-  tags=$(printf '%s' "$1" | jq -r '[.tags.application_id // "", .tags.environment // ""] | join(" ")')
+  tags=$(printf '%s' "$1" | jq -r '[.tags.application_id // "", .tags.scope_id // ""] | join(" ")')
   [[ "$tags" == "$2 $3" ]]
 }
 
-# azure_mi_ensure <name> <application id> <environment> <tags json>: sets AZURE_MI_CLIENT_ID and AZURE_MI_PRINCIPAL_ID.
+# azure_mi_ensure <name> <application id> <scope id> <tags json>: sets AZURE_MI_CLIENT_ID and AZURE_MI_PRINCIPAL_ID.
 azure_mi_ensure() {
-  local name="$1" application_id="$2" environment="$3" tags="$4" path location body
+  local name="$1" application_id="$2" scope_id="$3" tags="$4" path location body
 
   path="$(azure_mi_path "$name")?api-version=$AZURE_MI_API_VERSION"
   log debug "🔍 Looking for managed identity '$name' in resource group '$AZURE_MI_RESOURCE_GROUP'"
@@ -89,13 +89,13 @@ azure_mi_ensure() {
 
   case "$AZURE_ARM_STATUS" in
     200)
-      if ! _azure_mi_owned_by "$AZURE_ARM_BODY" "$application_id" "$environment"; then
-        _azure_mi_fail error "Managed identity '$name' already exists with application_id/environment tags that are not '$application_id $environment'" \
-          "It was created outside nullplatform or for another application or environment" \
+      if ! _azure_mi_owned_by "$AZURE_ARM_BODY" "$application_id" "$scope_id"; then
+        _azure_mi_fail error "Managed identity '$name' already exists with application_id/scope_id tags that are not '$application_id $scope_id'" \
+          "It was created outside nullplatform or for another application or scope" \
           "Delete or retag it only if it is not in use, then retry"
         return 1
       fi
-      log debug "📋 Managed identity '$name' belongs to application $application_id in environment '$environment'"
+      log debug "📋 Managed identity '$name' belongs to scope $scope_id of application $application_id"
       ;;
     404)
       location="$AZURE_MI_LOCATION"
@@ -162,7 +162,7 @@ azure_mi_ensure_credential() {
   log info "   ✅ Managed identity '$name' trusts service account '$namespace/$name'"
 }
 
-# azure_mi_client_id <name>: sets AZURE_MI_CLIENT_ID; returns 2 when the identity does not exist.
+# azure_mi_client_id <name>: sets AZURE_MI_CLIENT_ID, AZURE_MI_PRINCIPAL_ID and AZURE_MI_RESOURCE_ID; returns 2 when the identity does not exist.
 azure_mi_client_id() {
   local name="$1"
 
@@ -178,11 +178,15 @@ azure_mi_client_id() {
     return 1
   fi
   AZURE_MI_CLIENT_ID=$(printf '%s' "$AZURE_ARM_BODY" | jq -r '.properties.clientId // empty')
+  # shellcheck disable=SC2034  # read by the callers
+  AZURE_MI_PRINCIPAL_ID=$(printf '%s' "$AZURE_ARM_BODY" | jq -r '.properties.principalId // empty')
+  # shellcheck disable=SC2034  # read by the callers
+  AZURE_MI_RESOURCE_ID=$(printf '%s' "$AZURE_ARM_BODY" | jq -r '.id // empty')
 }
 
-# azure_mi_delete <name> <namespace> <application id> <environment>: never fails, keeps what it cannot delete.
+# azure_mi_delete <name> <namespace> <application id> <scope id>: never fails, keeps what it cannot delete.
 azure_mi_delete() {
-  local name="$1" namespace="$2" application_id="$3" environment="$4" path credential remaining
+  local name="$1" namespace="$2" application_id="$3" scope_id="$4" path credential remaining
 
   path="$(azure_mi_path "$name")"
   azure_arm_call GET "$path?api-version=$AZURE_MI_API_VERSION" ||
@@ -198,8 +202,8 @@ azure_mi_delete() {
       return 0
       ;;
   esac
-  if ! _azure_mi_owned_by "$AZURE_ARM_BODY" "$application_id" "$environment"; then
-    log warn "⚠️  Keeping managed identity '$name': its application_id/environment tags are not '$application_id $environment'"
+  if ! _azure_mi_owned_by "$AZURE_ARM_BODY" "$application_id" "$scope_id"; then
+    log warn "⚠️  Keeping managed identity '$name': its application_id/scope_id tags are not '$application_id $scope_id'"
     return 0
   fi
 

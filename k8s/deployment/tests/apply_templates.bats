@@ -267,7 +267,7 @@ teardown() {
   [ "$applied" = "secret-1-2.yaml secret-files-1-2.yaml service-1-2.yaml deployment-1-2.yaml scaling-1-2.yaml pdb-1-2.yaml dns-endpoint-1-2.yaml ingress-1-2.yaml " ]
 }
 
-@test "apply_templates: a deployment's delete leaves the shared gke service account" {
+@test "apply_templates: a deployment's delete leaves the scope's service account" {
   # The entrypoint sets DEPLOYMENT_ID for every action; the workflow says what to keep.
   export ACTION="delete" DEPLOYMENT_ID="2" KEEP_SERVICE_ACCOUNT="true"
   for name in deployment-1-2 service_account-1; do
@@ -280,7 +280,7 @@ teardown() {
 
   [ "$status" -eq 0 ]
   [ "$(tr '\n' ' ' < "$OUTPUT_DIR/kubectl.log")" = "deployment-1-2.yaml " ]
-  assert_contains "$output" "📋 Skipping service_account-1.yaml: a deployment does not delete the service account its scopes share"
+  assert_contains "$output" "📋 Skipping service_account-1.yaml: a deployment does not delete the scope's service account"
 }
 
 @test "apply_templates: a scope's delete still deletes its service account, with the DEPLOYMENT_ID the entrypoint sets" {
