@@ -1,7 +1,4 @@
 #!/usr/bin/env bats
-# =============================================================================
-# Unit tests for iam/scope_identity - publishes the scope's identity on its service
-# =============================================================================
 
 setup() {
   export PROJECT_ROOT="$(cd "$BATS_TEST_DIRNAME/../../../.." && pwd)"

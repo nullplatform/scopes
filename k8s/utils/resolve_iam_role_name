@@ -17,7 +17,6 @@ _iam_role_scope_id() {
     --query "Role.Tags[?Key=='scope_id'].Value | [0]" --output text 2>/dev/null || true
 }
 
-# gke and azure: each scope runs as its own service account, published in scope_identity.
 _iam_scope_service_account_name() {
   local scope_id="$1" mode="$2"
   if [[ ! "$scope_id" =~ ^[0-9]+$ ]]; then

@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fix: scope workflow traces no longer lose their sub-steps (403) with an account-level agent API key; events carry the deployment's or scope's NRN
 - k8s scopes can give applications an Azure identity on AKS with `IAM.MODE: azure`. The agent needs `Managed Identity Contributor` on the identities' resource group
 - k8s scopes with `IAM.MODE: gke` or `azure` run each scope as its own identity, published in the service's `scope_identity`
-- Breaking: a scope's first deployment on this version moves it off the shared identity, so its links must be updated to grant the new identity
+- Breaking: with `IAM.MODE: gke`, each scope moves to its own identity on its next deployment; update its links to grant it
 
 ## [1.25.1] - 2026-12-28
 - Fix: rolling back the first deployment of a k8s scope no longer fails after deleting it when an override step left `set -e` on

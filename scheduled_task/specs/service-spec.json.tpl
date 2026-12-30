@@ -198,6 +198,33 @@
           "default": 6,
           "description": "Number of retry attempts allowed if the job fails.",
           "type": "integer"
+        },
+        "scope_identity": {
+          "description": "The identity the scope runs as, read by the services it links to: its Kubernetes service account and, in azure mode, its managed identity",
+          "export": false,
+          "properties": {
+            "client_id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "namespace": {
+              "type": "string"
+            },
+            "principal_id": {
+              "type": "string"
+            },
+            "resource_id": {
+              "type": "string"
+            }
+          },
+          "readOnly": true,
+          "title": "Scope identity",
+          "type": "object",
+          "visibleOn": [
+            "read"
+          ]
         }
       },
       "required": [
