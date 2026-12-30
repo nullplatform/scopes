@@ -1,0 +1,13 @@
+configuration:
+  # The router's wildcard covers every scope, so ocp/scope/workflows skips the DNS
+  # steps. This value also skips the route53, azure and external_dns checks.
+  DNS_TYPE: openshift_router
+  K8S_FLAVOR: ocp
+  IMAGE_PULL_SECRETS:
+    ENABLED: true
+    SECRETS:
+      - image-pull-secret-nullplatform
+  DOMAIN: $OVERRIDE_DOMAIN
+  SERVICE_TEMPLATE: "$SERVICE_PATH/deployment/templates/istio/service.yaml.tpl"
+  INITIAL_INGRESS_PATH: "$OVERRIDES_PATH/deployment/templates/initial-route.yaml.tpl"
+  BLUE_GREEN_INGRESS_PATH: "$OVERRIDES_PATH/deployment/templates/blue-green-route.yaml.tpl"

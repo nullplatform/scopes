@@ -1,0 +1,8 @@
+steps:
+  # Without diagnose/networking: it only checks Ingresses, so it always fails with a Route.
+  - name: diagnose
+    type: executor
+    folders:
+      - "$SERVICE_PATH/diagnose/service"
+      - "$SERVICE_PATH/diagnose/scope"
+      - "$SERVICE_PATH/diagnose/logs"

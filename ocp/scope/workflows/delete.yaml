@@ -1,0 +1,7 @@
+steps:
+  # The scope has no DNS record of its own.
+  - name: networking
+    type: workflow
+    steps:
+      - name: delete dns
+        action: skip

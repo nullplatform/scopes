@@ -1,0 +1,7 @@
+steps:
+  # The router's wildcard already covers the scope.
+  - name: networking
+    type: workflow
+    steps:
+      - name: create dns
+        action: skip

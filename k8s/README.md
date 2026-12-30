@@ -76,7 +76,7 @@ namespaces are never deleted.
 | **DOMAIN** | Public domain name for the application | `networking.domain_name` |
 | **PRIVATE_DOMAIN** | Private domain name for internal services | `networking.private_domain_name` |
 | **USE_ACCOUNT_SLUG** | Whether to use account slug as application domain | `networking.application_domain` |
-| **DNS_TYPE** | DNS provider type (route53, azure, external_dns) | `networking.dns_type` |
+| **DNS_TYPE** | DNS provider type (route53, azure, external_dns; `openshift_router` with the `ocp/` overlay) | `networking.dns_type` |
 
 #### AWS Route53
 
