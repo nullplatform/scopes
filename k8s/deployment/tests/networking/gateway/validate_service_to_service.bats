@@ -551,3 +551,39 @@ HTTPRoute/checkout-api-production-http-8080"
     assert_equal "$(yq '.configuration.SERVICE_TO_SERVICE_WARN_ONLY' "$workflows/$wf.yaml")" "null" || return 1
   done
 }
+
+@test "service_to_service: a listener that only takes *.svc.cluster.local keeps only the full name on its route" {
+  cat > "$INGRESS_FILE" <<'YAML'
+kind: HTTPRoute
+metadata:
+  name: checkout-api-production-http-8080
+spec:
+  hostnames:
+    - checkout-api-production.apps.svc.cluster.local
+    - checkout-api-production.apps.svc
+    - checkout-api-production.apps
+---
+kind: HTTPRoute
+metadata:
+  name: checkout-api-production-http-8081
+spec:
+  hostnames:
+    - checkout-api-production.apps.svc.cluster.local
+    - checkout-api-production.apps.svc
+    - checkout-api-production.apps
+YAML
+  kubectl() {
+    case "$2 $*" in
+      "gateway "*"-o name"*) echo "gateway.gateway.networking.k8s.io/$3" ;;
+      "gateway "*"-o json"*) echo '{"spec":{"listeners":[{"name":"in-cluster-8080","hostname":"*.svc.cluster.local"},{"name":"in-cluster-8081"}]}}' ;;
+      "service "*) echo "Error from server (NotFound): services \"$3\" not found" >&2; return 1 ;;
+    esac
+  }
+  export -f kubectl
+
+  run bash -c 'source "$SCRIPT"'
+
+  [ "$status" -eq 0 ]
+  assert_equal "$(yq -N '.metadata.name + ": " + (.spec.hostnames | join(","))' "$INGRESS_FILE")" "checkout-api-production-http-8080: checkout-api-production.apps.svc.cluster.local
+checkout-api-production-http-8081: checkout-api-production.apps.svc.cluster.local,checkout-api-production.apps.svc,checkout-api-production.apps"
+}

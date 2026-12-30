@@ -20,6 +20,8 @@ metadata:
 spec:
   hostnames:
     - checkout-api-production.nullplatform.svc.cluster.local
+    - checkout-api-production.nullplatform.svc
+    - checkout-api-production.nullplatform
   parentRefs:
     - group: gateway.networking.k8s.io
       kind: Gateway
@@ -65,6 +67,8 @@ metadata:
 spec:
   hostnames:
     - checkout-api-production.nullplatform.svc.cluster.local
+    - checkout-api-production.nullplatform.svc
+    - checkout-api-production.nullplatform
   parentRefs:
     - group: gateway.networking.k8s.io
       kind: Gateway
@@ -110,6 +114,8 @@ metadata:
 spec:
   hostnames:
     - checkout-api-production.nullplatform.svc.cluster.local
+    - checkout-api-production.nullplatform.svc
+    - checkout-api-production.nullplatform
   parentRefs:
     - group: gateway.networking.k8s.io
       kind: Gateway
@@ -155,6 +161,8 @@ metadata:
 spec:
   hostnames:
     - checkout-api-production.nullplatform.svc.cluster.local
+    - checkout-api-production.nullplatform.svc
+    - checkout-api-production.nullplatform
   parentRefs:
     - group: gateway.networking.k8s.io
       kind: Gateway

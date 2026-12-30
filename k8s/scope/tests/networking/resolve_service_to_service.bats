@@ -32,7 +32,7 @@ setup() {
 @test "service_to_service: names the URL {app}-{scope}" {
   kubectl() { echo ""; }
   assert_equal "$(resolve_service_to_service | jq -c '[.names.stable_service, .service_to_service.hostnames]')" \
-    '["checkout-api-production",["checkout-api-production.nullplatform.svc.cluster.local"]]'
+    '["checkout-api-production",["checkout-api-production.nullplatform.svc.cluster.local","checkout-api-production.nullplatform.svc","checkout-api-production.nullplatform"]]'
 }
 
 @test "service_to_service: uses the scope's private gateway" {

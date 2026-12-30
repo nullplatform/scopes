@@ -21,6 +21,8 @@ metadata:
 spec:
   hostnames:
     - checkout.nullplatform.svc.cluster.local
+    - checkout.nullplatform.svc
+    - checkout.nullplatform
   parentRefs:
     - group: gateway.networking.k8s.io
       kind: Gateway
@@ -67,6 +69,8 @@ metadata:
 spec:
   hostnames:
     - checkout.nullplatform.svc.cluster.local
+    - checkout.nullplatform.svc
+    - checkout.nullplatform
   parentRefs:
     - group: gateway.networking.k8s.io
       kind: Gateway
@@ -113,6 +117,8 @@ metadata:
 spec:
   hostnames:
     - checkout.nullplatform.svc.cluster.local
+    - checkout.nullplatform.svc
+    - checkout.nullplatform
   parentRefs:
     - group: gateway.networking.k8s.io
       kind: Gateway
@@ -159,6 +165,8 @@ metadata:
 spec:
   hostnames:
     - checkout.nullplatform.svc.cluster.local
+    - checkout.nullplatform.svc
+    - checkout.nullplatform
   parentRefs:
     - group: gateway.networking.k8s.io
       kind: Gateway

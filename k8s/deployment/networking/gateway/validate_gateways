@@ -197,6 +197,9 @@ validate_service_to_service() {
     if ! echo "$gateway_json" | jq -e --arg listener "$listener" 'any(.spec.listeners[]?; .name == $listener)' >/dev/null; then
       missing_listeners+=("$listener")
       missing_routes+=("$route")
+    elif echo "$gateway_json" | jq -e --arg listener "$listener" 'any(.spec.listeners[]?; .name == $listener and (.hostname // "") != "")' >/dev/null; then
+      log debug "📋 Listener $listener only takes *.svc.cluster.local; $route keeps only the full name"
+      ROUTE="$route" yq -i '(select(.kind == "HTTPRoute" and .metadata.name == strenv(ROUTE)) | .spec.hostnames) |= map(select(test("\\.svc\\.cluster\\.local$")))' "$INGRESS_FILE"
     fi
   done < <(service_to_service_routes)
 
