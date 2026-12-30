@@ -201,6 +201,7 @@ else
     DOMAIN=$(get_config_value \
       --provider '.providers["scope-configurations"].networking.private_domain_name' \
       --provider '.providers["cloud-providers"].networking.private_domain_name' \
+      --provider '.providers["cloud-providers"].networking.private_dns_zone_name' \
       --provider '.providers["scope-configurations"].networking.domain_name' \
       --provider '.providers["cloud-providers"].networking.domain_name' \
       --default "nullapps.io"

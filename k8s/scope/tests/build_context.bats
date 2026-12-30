@@ -808,6 +808,41 @@ scope_runs_in() {
   assert_contains "$output" "DOMAIN=nullapps.io"
 }
 
+@test "build_context: private scope takes the private zone of the Azure cloud provider" {
+  export CONTEXT=$(echo "$CONTEXT" | jq 'del(.providers[]?.networking.private_domain_name)
+    | .providers["cloud-providers"].networking.domain_name = "example.com"
+    | .providers["cloud-providers"].networking.private_dns_zone_name = "internal.example.com"
+    | .scope.capabilities.visibility = "private"')
+
+  run bash -c 'source "$SCRIPT" && echo "DOMAIN=$DOMAIN"'
+
+  [ "$status" -eq 0 ]
+  assert_contains "$output" "DOMAIN=internal.example.com"
+}
+
+@test "build_context: private_domain_name wins over the Azure private zone" {
+  export CONTEXT=$(echo "$CONTEXT" | jq '.providers["cloud-providers"].networking.private_domain_name = "corp.example.com"
+    | .providers["cloud-providers"].networking.private_dns_zone_name = "internal.example.com"
+    | .scope.capabilities.visibility = "private"')
+
+  run bash -c 'source "$SCRIPT" && echo "DOMAIN=$DOMAIN"'
+
+  [ "$status" -eq 0 ]
+  assert_contains "$output" "DOMAIN=corp.example.com"
+}
+
+@test "build_context: public scope ignores the Azure private zone" {
+  export CONTEXT=$(echo "$CONTEXT" | jq '.providers["cloud-providers"].networking.domain_name = "example.com"
+    | .providers["cloud-providers"].networking.private_dns_zone_name = "internal.example.com"
+    | del(.providers["scope-configurations"].networking.domain_name)
+    | .scope.capabilities.visibility = "public"')
+
+  run bash -c 'source "$SCRIPT" && echo "DOMAIN=$DOMAIN"'
+
+  [ "$status" -eq 0 ]
+  assert_contains "$output" "DOMAIN=example.com"
+}
+
 @test "build_context: a configured domain logs no default-domain warning" {
   run bash -c 'source "$SCRIPT" && echo "DOMAIN=$DOMAIN"'
 
