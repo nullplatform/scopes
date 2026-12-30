@@ -1,8 +1,6 @@
 #!/bin/bash
 
 
-log debug "🔍 Verifying networking reconciliation for DNS type: $DNS_TYPE"
-
 ROUTE_KIND=""
 for ROUTE_SOURCE in "${INGRESS_FILE:-}" "${INGRESS_TEMPLATE:-}"; do
   [ -n "$ROUTE_SOURCE" ] && [ -f "$ROUTE_SOURCE" ] || continue
@@ -14,17 +12,19 @@ for ROUTE_SOURCE in "${INGRESS_FILE:-}" "${INGRESS_TEMPLATE:-}"; do
   [ -n "$ROUTE_KIND" ] && break
 done
 
-case "$ROUTE_KIND:$DNS_TYPE" in
-  HTTPRoute:*|:external_dns)
+log debug "🔍 Verifying networking reconciliation for route kind: ${ROUTE_KIND:-unknown}"
+
+case "$ROUTE_KIND" in
+  HTTPRoute)
     source "$SERVICE_PATH/deployment/verify_http_route_reconciliation"
     ;;
-  Ingress:*|:route53)
+  Ingress)
     source "$SERVICE_PATH/deployment/verify_ingress_reconciliation"
     ;;
   *)
-    log warn "⚠️ Ingress reconciliation not available for DNS type: $DNS_TYPE, skipping"
+    log warn "⚠️ No HTTPRoute or Ingress in the route manifest, skipping networking verification"
     if command -v np_step_skip >/dev/null 2>&1; then
-      np_step_skip "no networking verification for DNS type '$DNS_TYPE'"
+      np_step_skip "no HTTPRoute or Ingress to verify"
     fi
     ;;
 esac
