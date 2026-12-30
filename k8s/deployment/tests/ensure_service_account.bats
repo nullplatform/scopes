@@ -1,8 +1,8 @@
 #!/usr/bin/env bats
 # =============================================================================
 # Unit tests for deployment/ensure_service_account - the service account of a
-# scope created before it had one (IAM.MODE gke, or no IAM) is built on its
-# deployment
+# scope created before it had one (IAM.MODE gke or azure, or no IAM) is built,
+# and in gke and azure published, on its deployment
 # =============================================================================
 
 setup() {
@@ -159,16 +159,15 @@ end 0"
   assert_equal "$(find "$OUTPUT_DIR" -name '*.yaml' | wc -l | tr -d ' ')" "0"
 }
 
-@test "ensure_service_account: gke mode builds np-<app>-<env> in the deployment's namespace" {
-  export IAM='{"ENABLED":true,"MODE":"gke","DIMENSION":"environment"}'
+@test "ensure_service_account: gke mode builds the scope's np-scope-<scope id> in the deployment's namespace" {
+  export IAM='{"ENABLED":true,"MODE":"gke"}'
   run bash -c 'source "$SCRIPT"'
   assert_equal "$status" "0"
   local file="$APPLIED"
   [ -f "$file" ]
-  assert_equal "$(jq -r .service_account_name "$file")" "np-123-staging"
+  assert_equal "$(jq -r .service_account_name "$file")" "np-scope-555"
   assert_equal "$(jq -r .k8s_namespace "$file")" "nullplatform"
   assert_equal "$(jq -r .iam_mode "$file")" "gke"
-  assert_equal "$(jq -r .gke_environment "$file")" "staging"
 }
 
 @test "ensure_service_account: gke mode keeps a namespace the context already has" {
@@ -179,19 +178,20 @@ end 0"
   assert_equal "$(jq -r .k8s_namespace "$APPLIED")" "apps"
 }
 
-@test "ensure_service_account: gke mode refuses a service account of another application" {
+@test "ensure_service_account: gke mode refuses a service account of another application or scope" {
   export IAM='{"ENABLED":true,"MODE":"gke"}'
-  kubectl() { echo '{"metadata":{"labels":{"application_id":"999","environment":"staging"}}}'; }
+  kubectl() { echo '{"metadata":{"labels":{"application_id":"999","scope_id":"555"}}}'; }
   export -f kubectl
   run bash -c 'source "$SCRIPT"'
   assert_equal "$status" "1"
 }
 
-@test "ensure_service_account: a missing dimension fails the deployment with a clear error" {
+@test "ensure_service_account: a scope id that is not a number fails the deployment with a clear error" {
   export IAM='{"ENABLED":true,"MODE":"gke"}'
-  export CONTEXT='{"scope":{"id":"555","dimensions":{}},"application":{"id":"123"}}'
+  export SCOPE_ID="test-scope-555"
   run bash -c 'source "$SCRIPT"'
   assert_equal "$status" "1"
+  assert_contains "$output" "IAM.MODE gke needs a numeric scope id"
 }
 
 @test "ensure_service_account: leaves the shell options and ACTION of the next steps as they were" {
@@ -212,7 +212,7 @@ end 0"
   run bash -c 'source "$SCRIPT"'
   assert_equal "$status" "0"
   [ -f "$APPLIED" ]
-  assert_contains "$output" "✅ Service account 'nullplatform/np-123-staging' applied"
+  assert_contains "$output" "✅ Service account 'nullplatform/np-scope-555' applied"
   assert_equal "$(ls "$OUTPUT_DIR")" ""
 }
 
@@ -222,7 +222,7 @@ end 0"
   export -f kubectl
   run bash -c 'source "$SCRIPT"'
   assert_equal "$status" "1"
-  assert_contains "$output" "❌ Failed to apply service account 'nullplatform/np-123-staging': forbidden"
+  assert_contains "$output" "❌ Failed to apply service account 'nullplatform/np-scope-555': forbidden"
   assert_contains "$output" "Check that the agent can create and patch serviceaccounts in 'nullplatform'"
   assert_equal "$(ls "$OUTPUT_DIR")" ""
 
@@ -234,4 +234,64 @@ end 0"
   ACTION=apply DRY_RUN=false SERVICE_PATH="$PROJECT_ROOT/k8s" MANIFEST_BACKUP='{"ENABLED":"false"}' run bash "$PROJECT_ROOT/k8s/apply_templates"
   assert_equal "$status" "0"
   assert_equal "$(cat "$KUBECTL_LOG")" "ingress-555-8.yaml"
+}
+
+_mock_np_service() {
+  export NP_LOG="$BATS_TEST_TMPDIR/np.log"
+  np() {
+    echo "$*" >> "$NP_LOG"
+    case "$1 $2" in
+      "scope read") echo '{"id":555,"instance_id":"svc-555"}' ;;
+      "service patch") [ -n "${MOCK_PATCH_ERROR:-}" ] && { echo "$MOCK_PATCH_ERROR"; return 1; }; echo '{}' ;;
+    esac
+  }
+  np_scope_output() { echo "output $1 $2"; }
+  export -f np np_scope_output
+}
+
+@test "ensure_service_account: gke mode gives a scope that ran as the shared service account its own on its next deployment, and publishes it" {
+  export IAM='{"ENABLED":true,"MODE":"gke"}'
+  _mock_np_service
+  kubectl() {
+    case "$*" in
+      "get serviceaccount np-scope-555 -n nullplatform"*) return 0 ;;
+      "apply"*) cp "$3" "$APPLIED" ;;
+    esac
+  }
+  export -f kubectl
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "0"
+  assert_equal "$(jq -r .service_account_name "$APPLIED")" "np-scope-555"
+  assert_contains "$output" "✅ Service account 'nullplatform/np-scope-555' applied"
+  assert_contains "$(cat "$NP_LOG")" 'service patch --id svc-555 --body {"attributes":{"scope_identity":{"namespace":"nullplatform","name":"np-scope-555"}}}'
+  assert_contains "$output" "✅ Published scope identity nullplatform/np-scope-555"
+}
+
+@test "ensure_service_account: a failure to publish the scope identity does not fail the deployment" {
+  export IAM='{"ENABLED":true,"MODE":"gke"}'
+  _mock_np_service
+  export MOCK_PATCH_ERROR="forbidden"
+
+  run bash -c 'source "$SCRIPT"; echo "the next step ran"'
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "Could not publish the identity of scope 555: forbidden"
+  assert_contains "$output" "the next step ran"
+}
+
+@test "ensure_service_account: without gke or azure the deployment publishes no scope identity" {
+  _mock_np_service
+  for iam in '{"ENABLED":false}' '{"ENABLED":true,"MODE":"irsa","PREFIX":"p","ROLE":{"POLICIES":[]}}'; do
+    export IAM="$iam"
+    _mock_aws_role
+    : > "$ROLE_CREATED"
+    : > "$NP_LOG"
+
+    run bash -c 'source "$SCRIPT"'
+
+    assert_equal "$status" "0"
+    assert_empty "$(cat "$NP_LOG")"
+  done
 }

@@ -26,15 +26,15 @@ setup() {
     "k8s_namespace": "apps",
     "k8s_modifiers": {},
     "application": {"id": 42, "slug": "test-app"},
-    "scope": {"id": 123, "slug": "test-scope", "dimensions": {"environment": "Production"}},
+    "scope": {"id": 123, "slug": "test-scope"},
     "account": {"id": 20, "slug": "test-account", "organization_id": 1},
     "namespace": {"id": 30, "slug": "test-namespace"}
   }'
 
-  export MI_RE='/userAssignedIdentities/np-42-production\?'
-  export CREDENTIAL_RE='/userAssignedIdentities/np-42-production/federatedIdentityCredentials/np-[0-9a-f]{24}\?'
-  export CREDENTIALS_RE='/userAssignedIdentities/np-42-production/federatedIdentityCredentials\?'
-  export OWNED_MI='{"name":"np-42-production","tags":{"application_id":"42","environment":"production"},"properties":{"clientId":"client-1","principalId":"principal-1"}}'
+  export MI_RE='/userAssignedIdentities/np-scope-123\?'
+  export CREDENTIAL_RE='/userAssignedIdentities/np-scope-123/federatedIdentityCredentials/np-[0-9a-f]{24}\?'
+  export CREDENTIALS_RE='/userAssignedIdentities/np-scope-123/federatedIdentityCredentials\?'
+  export OWNED_MI='{"name":"np-scope-123","tags":{"application_id":"42","scope_id":"123"},"properties":{"clientId":"client-1","principalId":"principal-1"}}'
 
   export KUBECTL_LOG="$BATS_TEST_TMPDIR/kubectl.log"
   kubectl() { echo "$*" >> "$KUBECTL_LOG"; return 0; }
@@ -54,7 +54,7 @@ assert_not_contains() {
 # create_role
 # =============================================================================
 
-@test "create_role: azure creates the managed identity of the application in the environment and trusts the cluster's service account" {
+@test "create_role: azure creates the scope's managed identity and trusts the cluster's service account" {
   azure_mock_route GET '/resourcegroups/rg-identities\?' 200 '{"location":"eastus"}'
   azure_mock_route PUT "$MI_RE" 201 '{"properties":{"clientId":"client-1","principalId":"principal-1"}}'
   azure_mock_route PUT "$CREDENTIAL_RE" 201 '{}'
@@ -62,17 +62,17 @@ assert_not_contains() {
   run bash -c 'source "$CREATE_ROLE"'
 
   assert_equal "$status" "0"
-  assert_contains "$output" "✅ Managed identity 'np-42-production' created"
-  assert_contains "$output" "✅ Managed identity 'np-42-production' trusts service account 'apps/np-42-production'"
+  assert_contains "$output" "✅ Managed identity 'np-scope-123' created"
+  assert_contains "$output" "✅ Managed identity 'np-scope-123' trusts service account 'apps/np-scope-123'"
 
-  identity=$(azure_mock_calls | grep '^PUT /subscriptions/sub-0/resourceGroups/rg-identities/providers/Microsoft.ManagedIdentity/userAssignedIdentities/np-42-production?' | cut -d' ' -f3-)
+  identity=$(azure_mock_calls | grep '^PUT /subscriptions/sub-0/resourceGroups/rg-identities/providers/Microsoft.ManagedIdentity/userAssignedIdentities/np-scope-123?' | cut -d' ' -f3-)
   assert_equal "$(echo "$identity" | jq -r .location)" "eastus"
-  assert_equal "$(echo "$identity" | jq -c '.tags | {nullplatform, application_id, environment, service_account}')" \
-    '{"nullplatform":"true","application_id":"42","environment":"production","service_account":"np-42-production"}'
+  assert_equal "$(echo "$identity" | jq -c '.tags | {nullplatform, application_id, scope_id, scope, service_account}')" \
+    '{"nullplatform":"true","application_id":"42","scope_id":"123","scope":"test-scope","service_account":"np-scope-123"}'
 
   credential=$(azure_mock_calls | grep -E "^PUT [^ ]*federatedIdentityCredentials/np-[0-9a-f]{24}\?" | cut -d' ' -f3-)
   assert_equal "$(echo "$credential" | jq -r .properties.issuer)" "$AZURE_MOCK_ISSUER"
-  assert_equal "$(echo "$credential" | jq -r .properties.subject)" "system:serviceaccount:apps:np-42-production"
+  assert_equal "$(echo "$credential" | jq -r .properties.subject)" "system:serviceaccount:apps:np-scope-123"
   assert_equal "$(echo "$credential" | jq -c .properties.audiences)" '["api://AzureADTokenExchange"]'
 }
 
@@ -96,23 +96,23 @@ assert_not_contains() {
 
   assert_equal "$status" "0"
   assert_not_contains "$(azure_mock_calls)" "/resourcegroups/rg-identities?"
-  assert_equal "$(azure_mock_calls | grep "^PUT [^ ]*np-42-production?" | cut -d' ' -f3- | jq -r .location)" "westeurope"
+  assert_equal "$(azure_mock_calls | grep "^PUT [^ ]*np-scope-123?" | cut -d' ' -f3- | jq -r .location)" "westeurope"
   assert_equal "$(azure_mock_calls | grep federatedIdentityCredentials | cut -d' ' -f3- | jq -r .properties.issuer)" "https://oidc.example.com/other/"
 }
 
-@test "create_role: azure reuses the managed identity of the same application and environment" {
+@test "create_role: azure reuses the scope's managed identity" {
   azure_mock_route GET "$MI_RE" 200 "$OWNED_MI"
   azure_mock_route PUT "$CREDENTIAL_RE" 200 '{}'
 
   run bash -c 'source "$CREATE_ROLE"'
 
   assert_equal "$status" "0"
-  assert_contains "$output" "📋 Managed identity 'np-42-production' belongs to application 42 in environment 'production'"
-  assert_not_contains "$(azure_mock_calls)" "PUT /subscriptions/sub-0/resourceGroups/rg-identities/providers/Microsoft.ManagedIdentity/userAssignedIdentities/np-42-production?"
+  assert_contains "$output" "📋 Managed identity 'np-scope-123' belongs to scope 123 of application 42"
+  assert_not_contains "$(azure_mock_calls)" "PUT /subscriptions/sub-0/resourceGroups/rg-identities/providers/Microsoft.ManagedIdentity/userAssignedIdentities/np-scope-123?"
 }
 
-@test "create_role: azure refuses a managed identity tagged for another application or environment" {
-  for tags in '{"application_id":"7","environment":"production"}' '{"application_id":"42","environment":"staging"}' '{}'; do
+@test "create_role: azure refuses a managed identity tagged for another application or scope" {
+  for tags in '{"application_id":"7","scope_id":"123"}' '{"application_id":"42","scope_id":"456"}' '{}'; do
     : > "$AZURE_MOCK_DIR/routes"
     : > "$AZURE_MOCK_DIR/calls"
     azure_mock_route GET "$MI_RE" 200 "{\"tags\":$tags,\"properties\":{\"clientId\":\"client-1\"}}"
@@ -120,7 +120,7 @@ assert_not_contains() {
     run bash -c 'source "$CREATE_ROLE"'
 
     assert_equal "$status" "1"
-    assert_contains "$output" "Managed identity 'np-42-production' already exists with application_id/environment tags that are not '42 production'"
+    assert_contains "$output" "Managed identity 'np-scope-123' already exists with application_id/scope_id tags that are not '42 123'"
     assert_not_contains "$(azure_mock_calls)" "federatedIdentityCredentials"
   done
 }
@@ -148,13 +148,13 @@ assert_not_contains() {
   assert_empty "$(azure_mock_calls)"
 }
 
-@test "create_role: azure fails when the scope has no environment dimension" {
-  export CONTEXT=$(echo "$CONTEXT" | jq '.scope.dimensions = {}')
+@test "create_role: azure fails on a scope id that is not a number" {
+  export SCOPE_ID="test-scope-123"
 
   run bash -c 'source "$CREATE_ROLE"'
 
   assert_equal "$status" "1"
-  assert_contains "$output" "IAM.MODE azure needs the scope's 'environment' dimension"
+  assert_contains "$output" "IAM.MODE azure needs a numeric scope id"
   assert_empty "$(azure_mock_calls)"
 }
 
@@ -165,7 +165,7 @@ assert_not_contains() {
   run bash -c 'source "$CREATE_ROLE"'
 
   assert_equal "$status" "1"
-  assert_contains "$output" "Failed to create managed identity 'np-42-production': The client does not have authorization to perform action."
+  assert_contains "$output" "Failed to create managed identity 'np-scope-123': The client does not have authorization to perform action."
   assert_contains "$output" "Grant the agent's identity Managed Identity Contributor on resource group 'rg-identities'"
 }
 
@@ -184,9 +184,9 @@ assert_not_contains() {
 @test "create_role: azure names the federated credential after the cluster and the service account" {
   source "$PROJECT_ROOT/k8s/scope/iam/azure_managed_identity"
 
-  first=$(azure_mi_credential_name "https://oidc.example.com/cluster-0/" "system:serviceaccount:apps:np-42-production")
-  again=$(azure_mi_credential_name "https://oidc.example.com/cluster-0/" "system:serviceaccount:apps:np-42-production")
-  other_cluster=$(azure_mi_credential_name "https://oidc.example.com/cluster-1/" "system:serviceaccount:apps:np-42-production")
+  first=$(azure_mi_credential_name "https://oidc.example.com/cluster-0/" "system:serviceaccount:apps:np-scope-123")
+  again=$(azure_mi_credential_name "https://oidc.example.com/cluster-0/" "system:serviceaccount:apps:np-scope-123")
+  other_cluster=$(azure_mi_credential_name "https://oidc.example.com/cluster-1/" "system:serviceaccount:apps:np-scope-123")
 
   [[ "$first" =~ ^np-[0-9a-f]{24}$ ]]
   assert_equal "$again" "$first"
@@ -208,30 +208,30 @@ assert_not_contains() {
 # build_service_account
 # =============================================================================
 
-@test "build_service_account: azure annotates the shared service account with the managed identity's client id" {
+@test "build_service_account: azure annotates the scope's service account with the managed identity's client id" {
   azure_mock_route GET "$MI_RE" 200 "$OWNED_MI"
 
   run bash -c 'source "$BUILD_SERVICE_ACCOUNT"'
 
   assert_equal "$status" "0"
   rendered="$OUTPUT_DIR/service_account-$SCOPE_ID.yaml"
-  assert_contains "$(cat "$rendered")" "name: np-42-production"
+  assert_contains "$(cat "$rendered")" "name: np-scope-123"
   assert_contains "$(cat "$rendered")" 'azure.workload.identity/client-id: "client-1"'
-  assert_contains "$(cat "$rendered")" 'environment: "production"'
+  assert_contains "$(cat "$rendered")" 'scope_id: "123"'
   assert_not_contains "$(cat "$rendered")" "eks.amazonaws.com/role-arn"
-  assert_not_contains "$(cat "$rendered")" "scope_id"
+  assert_not_contains "$(cat "$rendered")" "environment:"
 }
 
-@test "build_service_account: azure keeps its application_id and environment labels over k8s_modifiers labels with those keys" {
+@test "build_service_account: azure keeps its application_id and scope_id labels over k8s_modifiers labels with those keys" {
   azure_mock_route GET "$MI_RE" 200 "$OWNED_MI"
-  export CONTEXT=$(echo "$CONTEXT" | jq '.k8s_modifiers = {"global": {"labels": {"environment": "prd", "application_id": "7", "team": "payments"}},
-                                                        "service_account": {"labels": {"environment": "other"}}}')
+  export CONTEXT=$(echo "$CONTEXT" | jq '.k8s_modifiers = {"global": {"labels": {"scope_id": "9", "application_id": "7", "team": "payments"}},
+                                                        "service_account": {"labels": {"scope_id": "8"}}}')
 
   run bash -c 'source "$BUILD_SERVICE_ACCOUNT"'
 
   assert_equal "$status" "0"
   rendered="$OUTPUT_DIR/service_account-$SCOPE_ID.yaml"
-  assert_equal "$(yq -r '.metadata.labels.environment' "$rendered")" "production"
+  assert_equal "$(yq -r '.metadata.labels.scope_id' "$rendered")" "123"
   assert_equal "$(yq -r '.metadata.labels.application_id' "$rendered")" "42"
   assert_equal "$(yq -r '.metadata.labels.team' "$rendered")" "payments"
 }
@@ -240,7 +240,7 @@ assert_not_contains() {
   run bash -c 'source "$BUILD_SERVICE_ACCOUNT"'
 
   assert_equal "$status" "1"
-  assert_contains "$output" "Managed identity 'np-42-production' does not exist"
+  assert_contains "$output" "Managed identity 'np-scope-123' does not exist"
   [ ! -f "$OUTPUT_DIR/service_account-$SCOPE_ID.yaml" ]
 }
 
@@ -248,16 +248,15 @@ assert_not_contains() {
   export ACTION="delete"
   kubectl() {
     case "$*" in
-      "get serviceaccount np-42-production -n apps"*) echo '{"metadata":{"labels":{"application_id":"42","environment":"production"}}}' ;;
+      "get serviceaccount np-scope-123 -n apps"*) echo '{"metadata":{"labels":{"application_id":"42","scope_id":"123"}}}' ;;
     esac
   }
-  np() { echo '{"results":[{"id":123,"status":"deleting","dimensions":{"environment":"production"}}]}'; }
-  export -f kubectl np
+  export -f kubectl
 
   run bash -c 'source "$BUILD_SERVICE_ACCOUNT"'
 
   assert_equal "$status" "0"
-  assert_contains "$output" "deleting service account 'np-42-production'"
+  assert_contains "$(cat "$OUTPUT_DIR/service_account-$SCOPE_ID.yaml")" "name: np-scope-123"
   assert_empty "$(azure_mock_calls)"
 }
 
@@ -265,29 +264,7 @@ assert_not_contains() {
 # delete_role
 # =============================================================================
 
-@test "delete_role: azure keeps the managed identity while the service account is still in use" {
-  kubectl() { echo "serviceaccount/np-42-production"; }
-  export -f kubectl
-
-  run bash -c 'source "$DELETE_ROLE"'
-
-  assert_equal "$status" "0"
-  assert_contains "$output" "📋 Keeping managed identity 'np-42-production': service account 'apps/np-42-production' is still in use"
-  assert_empty "$(azure_mock_calls)"
-}
-
-@test "delete_role: azure keeps the managed identity when it cannot look the service account up" {
-  kubectl() { echo "forbidden"; return 1; }
-  export -f kubectl
-
-  run bash -c 'source "$DELETE_ROLE"'
-
-  assert_equal "$status" "0"
-  assert_contains "$output" "Keeping managed identity 'np-42-production': could not look up service account 'apps/np-42-production': forbidden"
-  assert_empty "$(azure_mock_calls)"
-}
-
-@test "delete_role: azure deletes this cluster's federated credential, then the managed identity once no credential is left" {
+@test "delete_role: azure deletes this cluster's federated credential, then the scope's managed identity once no credential is left" {
   azure_mock_route GET "$MI_RE" 200 "$OWNED_MI"
   azure_mock_route DELETE "$CREDENTIAL_RE" 200 ''
   azure_mock_route GET "$CREDENTIALS_RE" 200 '{"value":[]}'
@@ -296,10 +273,11 @@ assert_not_contains() {
   run bash -c 'source "$DELETE_ROLE"'
 
   assert_equal "$status" "0"
-  assert_contains "$output" "✅ Managed identity 'np-42-production' deleted"
+  assert_contains "$output" "✅ Managed identity 'np-scope-123' deleted"
+  assert_empty "$(cat "$KUBECTL_LOG" 2>/dev/null)"
   calls=$(azure_mock_calls)
-  assert_contains "$calls" "DELETE /subscriptions/sub-0/resourceGroups/rg-identities/providers/Microsoft.ManagedIdentity/userAssignedIdentities/np-42-production/federatedIdentityCredentials/np-"
-  assert_contains "$calls" "DELETE /subscriptions/sub-0/resourceGroups/rg-identities/providers/Microsoft.ManagedIdentity/userAssignedIdentities/np-42-production?"
+  assert_contains "$calls" "DELETE /subscriptions/sub-0/resourceGroups/rg-identities/providers/Microsoft.ManagedIdentity/userAssignedIdentities/np-scope-123/federatedIdentityCredentials/np-"
+  assert_contains "$calls" "DELETE /subscriptions/sub-0/resourceGroups/rg-identities/providers/Microsoft.ManagedIdentity/userAssignedIdentities/np-scope-123?"
 }
 
 @test "delete_role: azure keeps the managed identity while another cluster's federated credential is left" {
@@ -310,17 +288,17 @@ assert_not_contains() {
   run bash -c 'source "$DELETE_ROLE"'
 
   assert_equal "$status" "0"
-  assert_contains "$output" "Keeping managed identity 'np-42-production': 1 federated credential(s) of other clusters still use it"
-  assert_not_contains "$(azure_mock_calls)" "DELETE /subscriptions/sub-0/resourceGroups/rg-identities/providers/Microsoft.ManagedIdentity/userAssignedIdentities/np-42-production?"
+  assert_contains "$output" "Keeping managed identity 'np-scope-123': 1 federated credential(s) of other clusters still use it"
+  assert_not_contains "$(azure_mock_calls)" "DELETE /subscriptions/sub-0/resourceGroups/rg-identities/providers/Microsoft.ManagedIdentity/userAssignedIdentities/np-scope-123?"
 }
 
-@test "delete_role: azure keeps a managed identity tagged for another application or environment" {
-  azure_mock_route GET "$MI_RE" 200 '{"tags":{"application_id":"7","environment":"production"}}'
+@test "delete_role: azure keeps a managed identity tagged for another application or scope" {
+  azure_mock_route GET "$MI_RE" 200 '{"tags":{"application_id":"7","scope_id":"123"}}'
 
   run bash -c 'source "$DELETE_ROLE"'
 
   assert_equal "$status" "0"
-  assert_contains "$output" "Keeping managed identity 'np-42-production': its application_id/environment tags are not '42 production'"
+  assert_contains "$output" "Keeping managed identity 'np-scope-123': its application_id/scope_id tags are not '42 123'"
   assert_not_contains "$(azure_mock_calls)" "DELETE"
 }
 
@@ -328,7 +306,7 @@ assert_not_contains() {
   run bash -c 'source "$DELETE_ROLE"'
 
   assert_equal "$status" "0"
-  assert_contains "$output" "📋 Managed identity 'np-42-production' does not exist, nothing to delete"
+  assert_contains "$output" "📋 Managed identity 'np-scope-123' does not exist, nothing to delete"
   assert_not_contains "$(azure_mock_calls)" "DELETE"
 }
 
@@ -341,7 +319,7 @@ assert_not_contains() {
   run bash -c 'source "$DELETE_ROLE"'
 
   assert_equal "$status" "0"
-  assert_contains "$output" "Failed to delete managed identity 'np-42-production': Not allowed."
+  assert_contains "$output" "Failed to delete managed identity 'np-scope-123': Not allowed."
 }
 
 @test "delete_role: azure without IAM.AZURE keeps the managed identity with a warning" {

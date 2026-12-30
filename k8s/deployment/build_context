@@ -261,8 +261,7 @@ if [[ "$IAM_ENABLED" == "true" ]]; then
   IAM_MODE=$(echo "$IAM" | jq -r '.MODE // "irsa"')
 fi
 
-resolve_iam_role_name "$(echo "$IAM" | jq -r .PREFIX)" "$SCOPE_ID" "$K8S_NAMESPACE" \
-  "$IAM_MODE" "$(echo "$IAM" | jq -r '.DIMENSION // "environment"')" || exit 1
+resolve_iam_role_name "$(echo "$IAM" | jq -r .PREFIX)" "$SCOPE_ID" "$K8S_NAMESPACE" "$IAM_MODE" || exit 1
 SERVICE_ACCOUNT_NAME="$IAM_ROLE_NAME"
 
 resolve_traffic_proxy() {

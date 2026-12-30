@@ -92,7 +92,7 @@ steps:
     file: "$SERVICE_PATH/deployment/ensure_service_account"
     trace:
       title: Ensure service account
-      description: Applies the scope's service account, creating its IAM role when IAM was turned on after the scope was created.
+      description: Applies the scope's service account, creating its IAM role when IAM was turned on after the scope was created, and publishes its identity in gke and azure mode.
       group: setting-up
   - name: create deployment
     type: script

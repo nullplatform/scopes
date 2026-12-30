@@ -18,12 +18,8 @@ metadata:
     application_id: "{{ .application.id }}"
     namespace: {{ .namespace.slug }}
     namespace_id: "{{ .namespace.id }}"
-{{- if or (eq .iam_mode "gke") (eq .iam_mode "azure") }}
-    environment: "{{ .gke_environment }}"
-{{- else }}
     scope: {{ .scope.slug }}
     scope_id: "{{ .scope.id }}"
-{{- end }}
 {{- $global := index .k8s_modifiers "global" }}
 {{- if $global }}
   {{- $labels := index $global "labels" }}

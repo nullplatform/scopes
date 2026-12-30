@@ -561,116 +561,118 @@ end 0"
   assert_empty "$(cat "$AWS_LOG" 2>/dev/null)"
 }
 
-@test "build_service_account: gke builds the application and environment service account without an IAM role or scope labels" {
+gke_setup() {
   export IAM='{"ENABLED":"true","PREFIX":"test-prefix","MODE":"gke"}'
+  export SCOPE_ID="123"
   export AWS_LOG="$OUTPUT_DIR/aws.log"
+  export NP_LOG="$BATS_TEST_TMPDIR/np.log"
   aws() { echo "$*" >> "$AWS_LOG"; return 1; }
+  np() { echo "$*" >> "$NP_LOG"; return 1; }
   kubectl() { return 0; }
-  export -f aws kubectl
+  export -f aws np kubectl
   render_real_template
-  CONTEXT=$(echo "$CONTEXT" | jq '.scope.dimensions = {"environment": "Production"}')
+}
+
+@test "build_service_account: gke builds the scope's own service account without an IAM role" {
+  gke_setup
 
   run bash -c 'source "$SCRIPT"'
 
   assert_equal "$status" "0"
-  assert_contains "$output" "📋 IAM mode is gke, building service account 'np-42-production' without an IAM role"
+  assert_contains "$output" "📋 IAM mode is gke, building service account 'np-scope-123' without an IAM role"
   assert_empty "$(cat "$AWS_LOG" 2>/dev/null)"
-  rendered="$OUTPUT_DIR/service_account-$SCOPE_ID.yaml"
-  assert_equal "$(yq -r '.metadata.name' "$rendered")" "np-42-production"
+  rendered="$OUTPUT_DIR/service_account-123.yaml"
+  assert_equal "$(yq -r '.metadata.name' "$rendered")" "np-scope-123"
   assert_equal "$(yq -r '.metadata.namespace' "$rendered")" "test-ns"
   assert_equal "$(yq -r '.metadata.annotations' "$rendered")" "null"
   assert_equal "$(yq -r '.metadata.labels.application_id' "$rendered")" "42"
-  assert_equal "$(yq -r '.metadata.labels.environment' "$rendered")" "production"
-  assert_equal "$(yq -r '.metadata.labels.scope_id' "$rendered")" "null"
-  assert_equal "$(yq -r '.metadata.labels.scope' "$rendered")" "null"
+  assert_equal "$(yq -r '.metadata.labels.scope_id' "$rendered")" "123"
+  assert_equal "$(yq -r '.metadata.labels.scope' "$rendered")" "test-scope"
+  assert_equal "$(yq -r '.metadata.labels.environment' "$rendered")" "null"
 }
 
-@test "build_service_account: gke renders the same service account for every scope of the application in the environment" {
-  export IAM='{"ENABLED":"true","MODE":"gke"}'
-  kubectl() { return 0; }
-  export -f kubectl
-  render_real_template
-  CONTEXT=$(echo "$CONTEXT" | jq '.scope.dimensions = {"environment": "production"}')
-  first="$OUTPUT_DIR/first.yaml"
+@test "build_service_account: gke gives every scope of the application a service account of its own" {
+  gke_setup
 
   run bash -c 'source "$SCRIPT"'
   assert_equal "$status" "0"
-  cp "$OUTPUT_DIR/service_account-$SCOPE_ID.yaml" "$first"
 
-  export SCOPE_ID="other-scope-456"
+  export SCOPE_ID="456"
   CONTEXT=$(echo "$CONTEXT" | jq '.scope.id = 456 | .scope.slug = "other-scope"')
   run bash -c 'source "$SCRIPT"'
   assert_equal "$status" "0"
 
-  assert_equal "$(cat "$OUTPUT_DIR/service_account-other-scope-456.yaml")" "$(cat "$first")"
+  assert_equal "$(yq -r '.metadata.name' "$OUTPUT_DIR/service_account-123.yaml")" "np-scope-123"
+  assert_equal "$(yq -r '.metadata.name' "$OUTPUT_DIR/service_account-456.yaml")" "np-scope-456"
 }
 
-@test "build_service_account: gke keeps its application_id and environment labels over k8s_modifiers labels with those keys" {
-  export IAM='{"ENABLED":"true","MODE":"gke"}'
-  kubectl() { return 0; }
-  export -f kubectl
-  render_real_template
-  CONTEXT=$(echo "$CONTEXT" | jq '.scope.dimensions = {"environment": "production"}
-    | .k8s_modifiers = {"global": {"labels": {"environment": "prd", "application_id": "7", "team": "payments"}},
-                        "service_account": {"labels": {"environment": "other"}}}')
+@test "build_service_account: gke ignores IAM.PREFIX and the scope's dimensions" {
+  gke_setup
+  export IAM='{"ENABLED":"true","PREFIX":"{.account.slug}","MODE":"gke","DIMENSION":"env"}'
+  CONTEXT=$(echo "$CONTEXT" | jq '.scope.dimensions = {"environment": "Production", "env": "qa"}')
 
   run bash -c 'source "$SCRIPT"'
 
   assert_equal "$status" "0"
-  rendered="$OUTPUT_DIR/service_account-$SCOPE_ID.yaml"
-  assert_equal "$(grep -c '^    environment:' "$rendered")" "1"
+  assert_equal "$(yq -r '.metadata.name' "$OUTPUT_DIR/service_account-123.yaml")" "np-scope-123"
+}
+
+@test "build_service_account: gke keeps its application_id and scope_id labels over k8s_modifiers labels with those keys" {
+  gke_setup
+  CONTEXT=$(echo "$CONTEXT" | jq '.k8s_modifiers = {"global": {"labels": {"scope_id": "9", "application_id": "7", "team": "payments"}},
+                                                    "service_account": {"labels": {"scope_id": "8"}}}')
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "0"
+  rendered="$OUTPUT_DIR/service_account-123.yaml"
+  assert_equal "$(grep -c '^    scope_id:' "$rendered")" "1"
   assert_equal "$(grep -c '^    application_id:' "$rendered")" "1"
-  assert_equal "$(yq -r '.metadata.labels.environment' "$rendered")" "production"
+  assert_equal "$(yq -r '.metadata.labels.scope_id' "$rendered")" "123"
   assert_equal "$(yq -r '.metadata.labels.application_id' "$rendered")" "42"
   assert_equal "$(yq -r '.metadata.labels.team' "$rendered")" "payments"
 }
 
-@test "build_service_account: gke reuses an existing service account of the same application and environment" {
-  export IAM='{"ENABLED":"true","MODE":"gke"}'
+@test "build_service_account: gke reuses the scope's existing service account" {
+  gke_setup
   kubectl() {
     case "$*" in
-      "get serviceaccount np-42-production -n test-ns"*) echo '{"metadata":{"labels":{"application_id":"42","environment":"production"}}}' ;;
+      "get serviceaccount np-scope-123 -n test-ns"*) echo '{"metadata":{"labels":{"application_id":"42","scope_id":"123"}}}' ;;
     esac
   }
   export -f kubectl
-  render_real_template
-  CONTEXT=$(echo "$CONTEXT" | jq '.scope.dimensions = {"environment": "production"}')
 
   run bash -c 'source "$SCRIPT"'
 
   assert_equal "$status" "0"
-  assert_contains "$output" "📋 Service account 'np-42-production' belongs to application 42 in environment 'production'"
-  assert_equal "$(yq -r '.metadata.name' "$OUTPUT_DIR/service_account-$SCOPE_ID.yaml")" "np-42-production"
+  assert_contains "$output" "📋 Service account 'np-scope-123' belongs to scope 123 of application 42"
+  assert_equal "$(yq -r '.metadata.name' "$OUTPUT_DIR/service_account-123.yaml")" "np-scope-123"
 }
 
 @test "build_service_account: gke reads the existing service account apart from kubectl warnings" {
-  export IAM='{"ENABLED":"true","MODE":"gke"}'
+  gke_setup
   kubectl() {
     case "$*" in
-      "get serviceaccount np-42-production -n test-ns"*)
+      "get serviceaccount np-scope-123 -n test-ns"*)
         echo "Warning: client version is older than the server" >&2
-        echo '{"metadata":{"labels":{"application_id":"42","environment":"production"}}}' ;;
+        echo '{"metadata":{"labels":{"application_id":"42","scope_id":"123"}}}' ;;
     esac
   }
   export -f kubectl
-  render_real_template
-  CONTEXT=$(echo "$CONTEXT" | jq '.scope.dimensions = {"environment": "production"}')
 
   run bash -c 'source "$SCRIPT"'
 
   assert_equal "$status" "0"
-  assert_contains "$output" "📋 Service account 'np-42-production' belongs to application 42 in environment 'production'"
+  assert_contains "$output" "📋 Service account 'np-scope-123' belongs to scope 123 of application 42"
 }
 
-@test "build_service_account: gke refuses an existing service account labelled for another application or environment" {
-  export IAM='{"ENABLED":"true","MODE":"gke"}'
-  render_real_template
-  CONTEXT=$(echo "$CONTEXT" | jq '.scope.dimensions = {"environment": "production"}')
-  for labels in '{"application_id":"7","environment":"production"}' '{"application_id":"42","environment":"staging"}' '{}'; do
+@test "build_service_account: gke refuses an existing service account labelled for another application or scope" {
+  gke_setup
+  for labels in '{"application_id":"7","scope_id":"123"}' '{"application_id":"42","scope_id":"456"}' '{}'; do
     export MOCK_LABELS="$labels"
     kubectl() {
       case "$*" in
-        "get serviceaccount np-42-production -n test-ns"*) echo "{\"metadata\":{\"labels\":$MOCK_LABELS}}" ;;
+        "get serviceaccount np-scope-123 -n test-ns"*) echo "{\"metadata\":{\"labels\":$MOCK_LABELS}}" ;;
       esac
     }
     export -f kubectl
@@ -678,8 +680,8 @@ end 0"
     run bash -c 'source "$SCRIPT"'
 
     assert_equal "$status" "1"
-    assert_contains "$output" "❌ Service account 'test-ns/np-42-production' already exists with application_id/environment labels"
-    assert_contains "$output" "not '42 production'"
+    assert_contains "$output" "❌ Service account 'test-ns/np-scope-123' already exists with application_id/scope_id labels"
+    assert_contains "$output" "not '42 123'"
     assert_contains "$output" "💡 Possible causes:"
     assert_contains "$output" "🔧 How to fix:"
     assert_equal "$(ls "$OUTPUT_DIR")" ""
@@ -687,160 +689,70 @@ end 0"
 }
 
 @test "build_service_account: gke fails when it cannot look up the service account" {
-  export IAM='{"ENABLED":"true","MODE":"gke"}'
+  gke_setup
   kubectl() { echo "forbidden"; return 1; }
   export -f kubectl
-  render_real_template
-  CONTEXT=$(echo "$CONTEXT" | jq '.scope.dimensions = {"environment": "production"}')
 
   run bash -c 'source "$SCRIPT"'
 
   assert_equal "$status" "1"
-  assert_contains "$output" "❌ Failed to look up service account 'test-ns/np-42-production': forbidden"
+  assert_contains "$output" "❌ Failed to look up service account 'test-ns/np-scope-123': forbidden"
 }
 
-@test "build_service_account: gke names the service account after the dimension set in IAM.DIMENSION" {
-  export IAM='{"ENABLED":"true","MODE":"gke","DIMENSION":"env"}'
-  kubectl() { return 0; }
-  export -f kubectl
-  render_real_template
-  CONTEXT=$(echo "$CONTEXT" | jq '.scope.dimensions = {"environment": "production", "env": "qa"}')
-
-  run bash -c 'source "$SCRIPT"'
-
-  assert_equal "$status" "0"
-  rendered="$OUTPUT_DIR/service_account-$SCOPE_ID.yaml"
-  assert_equal "$(yq -r '.metadata.name' "$rendered")" "np-42-qa"
-  assert_equal "$(yq -r '.metadata.labels.environment' "$rendered")" "qa"
-}
-
-@test "build_service_account: gke fails when the scope has no environment dimension" {
-  export IAM='{"ENABLED":"true","MODE":"gke"}'
-  render_real_template
+@test "build_service_account: gke fails on a scope id that is not a number" {
+  gke_setup
+  export SCOPE_ID="test-scope-123"
 
   run bash -c 'source "$SCRIPT"'
 
   assert_equal "$status" "1"
-  assert_contains "$output" "❌ Could not name the service account of scope test-scope-123: IAM.MODE gke needs the scope's 'environment' dimension"
+  assert_contains "$output" "❌ Could not name the service account of scope 'test-scope-123': IAM.MODE gke needs a numeric scope id"
   assert_equal "$(ls "$OUTPUT_DIR")" ""
 }
 
-gke_delete_setup() {
-  export IAM='{"ENABLED":"true","MODE":"gke"}'
+@test "build_service_account: gke on delete deletes the scope's service account without listing the scopes" {
+  gke_setup
   export ACTION="delete"
-  export AWS_LOG="$OUTPUT_DIR/aws.log"
-  export NP_LOG="$BATS_TEST_TMPDIR/np.log"
-  export MOCK_SA_LABELS='{"application_id":"42","environment":"production"}'
-  aws() { echo "$*" >> "$AWS_LOG"; return 1; }
   kubectl() {
     case "$*" in
-      "get serviceaccount np-42-production -n test-ns"*) echo "{\"metadata\":{\"labels\":$MOCK_SA_LABELS}}" ;;
+      "get serviceaccount np-scope-123 -n test-ns"*) echo '{"metadata":{"labels":{"application_id":"42","scope_id":"123"}}}' ;;
     esac
   }
-  np() {
-    echo "$*" >> "$NP_LOG"
-    if [[ -n "${MOCK_NP_ERROR:-}" ]]; then echo "$MOCK_NP_ERROR"; return 1; fi
-    echo "$MOCK_SCOPES"
-  }
-  export -f aws kubectl np
-  render_real_template
-  CONTEXT=$(echo "$CONTEXT" | jq '.scope.dimensions = {"environment": "production"}')
-}
-
-@test "build_service_account: gke on delete of the last scope of the application in the environment deletes the service account" {
-  gke_delete_setup
-  export MOCK_SCOPES='{"results":[
-    {"id":123,"status":"deleting","dimensions":{"environment":"production"}},
-    {"id":7,"status":"deleted","dimensions":{"environment":"production"}},
-    {"id":8,"status":"active","dimensions":{"environment":"staging"}},
-    {"id":9,"status":"active","dimensions":{}}]}'
+  export -f kubectl
 
   run bash -c 'source "$SCRIPT"'
 
   assert_equal "$status" "0"
-  assert_contains "$output" "📋 No other scope of application 42 in 'production' is left, deleting service account 'np-42-production'"
-  assert_contains "$(cat "$NP_LOG")" "scope list --application-id 42 --all --limit 200 --format json"
-  assert_equal "$(yq -r '.metadata.name' "$OUTPUT_DIR/service_account-$SCOPE_ID.yaml")" "np-42-production"
-  assert_empty "$(cat "$AWS_LOG" 2>/dev/null)"
-}
-
-@test "build_service_account: gke on delete keeps the service account while another scope of the application in the environment is left" {
-  gke_delete_setup
-  for other in '{"id":456,"status":"active","dimensions":{"environment":"Production"}}' \
-               '{"id":456,"status":"creating","dimensions":{"environment":"production"}}' \
-               '{"id":456,"status":"failed","dimensions":{"environment":"production"}}'; do
-    export MOCK_SCOPES="[{\"id\":123,\"status\":\"deleting\",\"dimensions\":{\"environment\":\"production\"}},$other]"
-
-    run bash -c 'source "$SCRIPT"'
-
-    assert_equal "$status" "0"
-    assert_contains "$output" "📋 Keeping service account 'np-42-production': scopes 456 of application 42 in 'production' still use it"
-    assert_equal "$(ls "$OUTPUT_DIR")" ""
-  done
-  assert_empty "$(cat "$AWS_LOG" 2>/dev/null)"
-}
-
-@test "build_service_account: gke on delete keeps the service account when the scopes cannot be listed" {
-  gke_delete_setup
-  export MOCK_NP_ERROR="session expired"
-
-  run bash -c 'source "$SCRIPT"'
-
-  assert_equal "$status" "0"
-  assert_contains "$output" "⚠️  Keeping service account 'np-42-production': could not tell whether other scopes of application 42 in 'production' use it: session expired"
-  assert_contains "$output" "• Check that the agent can run: np scope list --application-id 42"
-  assert_equal "$(ls "$OUTPUT_DIR")" ""
-  assert_empty "$(cat "$AWS_LOG" 2>/dev/null)"
-}
-
-@test "build_service_account: gke on delete keeps the service account when the scope list is not understood" {
-  gke_delete_setup
-  for scopes in 'not json' '{"items":[]}'; do
-    export MOCK_SCOPES="$scopes"
-
-    run bash -c 'source "$SCRIPT"'
-
-    assert_equal "$status" "0"
-    assert_contains "$output" "⚠️  Keeping service account 'np-42-production': could not tell whether other scopes"
-    assert_equal "$(ls "$OUTPUT_DIR")" ""
-  done
-}
-
-@test "build_service_account: gke on delete keeps the service account when a listed scope has no dimensions" {
-  gke_delete_setup
-  for other in '{"id":456,"status":"active"}' '{"id":456,"status":"active","dimensions":null}'; do
-    export MOCK_SCOPES="[{\"id\":123,\"status\":\"deleting\",\"dimensions\":{\"environment\":\"production\"}},$other]"
-
-    run bash -c 'source "$SCRIPT"'
-
-    assert_equal "$status" "0"
-    assert_contains "$output" "⚠️  Keeping service account 'np-42-production': could not tell whether other scopes of application 42 in 'production' use it"
-    assert_contains "$output" "scope 456 has no dimensions"
-    assert_equal "$(ls "$OUTPUT_DIR")" ""
-  done
-}
-
-@test "build_service_account: gke on delete keeps a service account labelled for another application or environment" {
-  gke_delete_setup
-  export MOCK_SCOPES='[]'
-  export MOCK_SA_LABELS='{"application_id":"7","environment":"production"}'
-
-  run bash -c 'source "$SCRIPT"'
-
-  assert_equal "$status" "0"
-  assert_contains "$output" "⚠️  Keeping service account 'test-ns/np-42-production': its application_id/environment labels '7 production' are not '42 production'"
-  assert_equal "$(ls "$OUTPUT_DIR")" ""
-}
-
-@test "build_service_account: gke on delete of a scope without the dimension deletes nothing" {
-  gke_delete_setup
-  CONTEXT=$(echo "$CONTEXT" | jq '.scope.dimensions = {}')
-
-  run bash -c 'source "$SCRIPT"'
-
-  assert_equal "$status" "0"
-  assert_contains "$output" "⚠️  IAM mode is gke and the scope's 'environment' dimension cannot name a service account: nothing to delete"
+  assert_equal "$(yq -r '.metadata.name' "$OUTPUT_DIR/service_account-123.yaml")" "np-scope-123"
   assert_empty "$(cat "$NP_LOG" 2>/dev/null)"
+  assert_empty "$(cat "$AWS_LOG" 2>/dev/null)"
+}
+
+@test "build_service_account: gke on delete keeps a service account labelled for another application or scope" {
+  gke_setup
+  export ACTION="delete"
+  kubectl() {
+    case "$*" in
+      "get serviceaccount np-scope-123 -n test-ns"*) echo '{"metadata":{"labels":{"application_id":"7","scope_id":"123"}}}' ;;
+    esac
+  }
+  export -f kubectl
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "⚠️  Keeping service account 'test-ns/np-scope-123': its application_id/scope_id labels '7 123' are not '42 123'"
+  assert_equal "$(ls "$OUTPUT_DIR")" ""
+}
+
+@test "build_service_account: gke on delete of a scope whose service account does not exist deletes nothing" {
+  gke_setup
+  export ACTION="delete"
+
+  run bash -c 'source "$SCRIPT"'
+
+  assert_equal "$status" "0"
+  assert_contains "$output" "📋 Service account 'np-scope-123' does not exist, skipping service account deletion"
   assert_equal "$(ls "$OUTPUT_DIR")" ""
 }
 
