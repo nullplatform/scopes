@@ -16,7 +16,7 @@ setup() {
   printf '#!/usr/bin/env bash\necho "$@"\nprintf "[%%s]\\n" "$@" > "%s/argv"\n' "$STUB_ROOT" > "$STUB_ROOT/log/kube-logger-bash/exec"
   chmod +x "$STUB_ROOT/log/kube-logger-bash/exec"
 
-  unset DEPLOYMENT_ID NEXT_PAGE_TOKEN START_TIME
+  unset DEPLOYMENT_ID NEXT_PAGE_TOKEN START_TIME NP_RBAC_CLUSTER_ROLE NP_RBAC_SUBJECT
 
   # No cluster: the pod lookup finds nothing and the namespace falls back
   kubectl() { return 1; }
@@ -128,4 +128,19 @@ mock_scope_lookup() {
   [ "$status" -eq 0 ]
   assert_contains "$output" "could not check whether scope 2075362883 runs in this cluster"
   assert_contains "$output" "--scope-id 2075362883"
+}
+
+@test "log: with permissions only in labeled namespaces, reads the logs of the scope's namespace" {
+  export NP_RBAC_CLUSTER_ROLE=scopes-role NP_RBAC_SUBJECT=agents:worker
+  np() {
+    echo '{"scope": {"id": "2075362883", "nrn": "organization=1:scope=2075362883"},
+      "providers": {"container-orchestration": {"cluster": {"namespace": "team-a"}}}}'
+  }
+  export -f np
+  kubectl() { [ "$*" = "auth can-i list secrets -n team-a" ]; }
+  export -f kubectl
+
+  run bash "$LOG_SCRIPT"
+  [ "$status" -eq 0 ]
+  assert_contains "$output" "--namespace team-a --application-id 26611171 --scope-id 2075362883"
 }

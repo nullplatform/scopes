@@ -67,6 +67,29 @@ fixed namespace is used as configured; with a pattern the action fails instead o
 existing scope. Diagnose still runs when the namespace is refused, in the namespace of the scope's pods. Kubernetes
 namespaces are never deleted.
 
+#### Permissions only in labeled namespaces
+
+By default the ServiceAccount that runs the scopes has its permissions in the whole cluster. With `scope: labeled` in
+the agent chart it has them only in namespaces labeled `nullplatform=true`. The chart then sets `NP_RBAC_CLUSTER_ROLE`
+and `NP_RBAC_SUBJECT`; do not set them by hand. With them:
+
+- before using a namespace, `utils/ensure_namespace_access` creates the ServiceAccount's RoleBinding if it is missing and
+  waits until it works. It fails with `NamespaceNotManaged` when the namespace lacks the label, a fixed
+  `K8S_NAMESPACE` included, and with `NamespaceAccessDenied` when the cluster rejects the RoleBinding;
+- nothing is looked up across namespaces. A scope runs in the configured namespace, or the one its pattern renders, so it
+  does not stay where it was when that setting changes: label the namespaces of the existing scopes before turning it
+  on, and keep their namespace setting;
+- logs and the instance list, which only receive ids, read the scope and its providers from nullplatform to resolve that
+  namespace. Without a scope id they read the default namespace;
+- the ALB autocreate check for an in-flight ALB only sees the scope's own namespace (see `docs/autocreate-alb.md`).
+
+Overrides that read or write another namespace must call `ensure_k8s_namespace_access <namespace>` first, and cannot use
+`kubectl get -A`.
+
+The RoleBindings carry the label `nullplatform.com/namespace-access=true`. Removing the label `nullplatform=true` from
+a namespace does not remove its RoleBinding; to delete them all:
+`kubectl delete rolebinding -A -l nullplatform.com/namespace-access=true`.
+
 ### Networking
 
 #### General

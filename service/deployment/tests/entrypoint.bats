@@ -22,10 +22,13 @@ setup() {
   touch "$SERVICE_PATH/deployment/workflows/diagnose.yaml"
   touch "$SERVICE_PATH/deployment/workflows/kill_instance.yaml"
   cp "$PROJECT_ROOT/k8s/deployment/deployment_status" "$SERVICE_PATH/deployment/"
+  mkdir -p "$SERVICE_PATH/utils"
+  cp "$PROJECT_ROOT/k8s/utils/ensure_namespace_access" "$SERVICE_PATH/utils/"
   export DEPLOYMENT_STATUS_READ_RETRY_SECONDS=0
 
   export NP_EXECUTED_CMD=""
   export NP_HELP_SUPPORTS_NO_PARAMS="true"
+  unset NP_RBAC_CLUSTER_ROLE NP_RBAC_SUBJECT
 }
 
 teardown() {
@@ -472,4 +475,99 @@ lease_held_then_released() {
 
   [ "$status" -eq 0 ]
   grep -qxF -- "$service_path/deployment/workflows/initial.yaml" "$BATS_TEST_TMPDIR/np.args"
+}
+
+# =============================================================================
+# Deploy lock namespace access
+# =============================================================================
+
+@test "deployment entrypoint: fails without running the workflow when the deploy lock namespace is not accessible" {
+  mock_np
+  kubectl() { return 0; }
+  export -f kubectl
+  cat > "$SERVICE_PATH/deployment/deployment_lock" <<'L'
+deployment_lock_applies() { return 0; }
+deployment_lock_namespace() { echo apps; }
+deployment_lock_try_acquire() { echo "lock acquired"; return 0; }
+L
+  echo 'ensure_k8s_namespace_access() { return 1; }' >> "$SERVICE_PATH/utils/ensure_namespace_access"
+  echo 'log() { shift; echo "$*" >&2; }' > "$SERVICE_PATH/logging"
+  export SERVICE_ACTION="start-initial" NP_RBAC_CLUSTER_ROLE="scopes-role" NP_RBAC_SUBJECT="agents:worker"
+  run bash "$PROJECT_ROOT/service/deployment/entrypoint"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"No access to namespace apps"* ]]
+  [[ "$output" != *"lock acquired"* ]]
+  assert_equal "$NP_EXECUTED_CMD" ""
+}
+
+@test "deployment entrypoint: takes the deploy lock when the namespace is accessible" {
+  mock_np
+  kubectl() { return 0; }
+  export -f kubectl
+  cat > "$SERVICE_PATH/deployment/deployment_lock" <<'L'
+deployment_lock_applies() { return 0; }
+deployment_lock_namespace() { echo apps; }
+deployment_lock_try_acquire() { echo "lock acquired"; return 0; }
+deployment_lock_held() { return 0; }
+deployment_lock_renew_loop() { :; }
+deployment_lock_release() { :; }
+L
+  echo 'ensure_k8s_namespace_access() { return 0; }' >> "$SERVICE_PATH/utils/ensure_namespace_access"
+  touch "$SERVICE_PATH/logging"
+  export SERVICE_ACTION="start-initial" NP_RBAC_CLUSTER_ROLE="scopes-role" NP_RBAC_SUBJECT="agents:worker"
+  run bash "$PROJECT_ROOT/service/deployment/entrypoint"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"lock acquired"* ]]
+  [[ "$output" == *"Executing command"* ]]
+}
+
+@test "deployment entrypoint: fails without running the workflow when the deploy lock namespace does not exist" {
+  setup_lock
+  mkdir -p "$SERVICE_PATH/utils"
+  cp "$PROJECT_ROOT/k8s/utils/ensure_namespace_access" "$SERVICE_PATH/utils/"
+  echo 'log() { shift; echo "$*" >&2; }' > "$SERVICE_PATH/logging"
+  kubectl() {
+    case "$1 $2" in
+      "get namespace") return 0 ;;
+      *) return 1 ;;
+    esac
+  }
+  export -f kubectl
+  export SERVICE_ACTION="start-initial" NP_RBAC_CLUSTER_ROLE="scopes-role" NP_RBAC_SUBJECT="agents:worker"
+
+  run bash "$BATS_TEST_DIRNAME/../entrypoint"
+
+  [ "$status" -ne 0 ]
+  assert_contains "$output" "Could not take the deploy lock in namespace test-namespace"
+  [[ "$output" != *"WORKFLOW RAN"* ]]
+}
+
+@test "deployment entrypoint: with cluster-wide permissions a missing deploy lock namespace still runs without the lock" {
+  setup_lock
+  kubectl() { return 1; }
+  export -f kubectl
+  export SERVICE_ACTION="start-initial"
+
+  run bash "$BATS_TEST_DIRNAME/../entrypoint"
+
+  [ "$status" -eq 0 ]
+  assert_contains "$output" "running without it"
+  assert_contains "$output" "WORKFLOW RAN"
+}
+
+@test "deployment entrypoint: takes the deploy lock without checking access when permissions are cluster-wide" {
+  mock_np
+  kubectl() { return 0; }
+  export -f kubectl
+  cat > "$SERVICE_PATH/deployment/deployment_lock" <<'L'
+deployment_lock_applies() { return 0; }
+deployment_lock_namespace() { echo apps; }
+deployment_lock_try_acquire() { echo "lock acquired"; return 0; }
+deployment_lock_release() { :; }
+L
+  unset NP_RBAC_CLUSTER_ROLE NP_RBAC_SUBJECT
+  export SERVICE_ACTION="start-initial"
+  run bash "$PROJECT_ROOT/service/deployment/entrypoint"
+  [[ "$output" == *"lock acquired"* ]]
+  [[ "$output" != *"No such file"* ]]
 }

@@ -16,7 +16,9 @@ setup() {
 
   export KUBECTL_LOG="$(mktemp)"
   export FAILURE_LOG="$(mktemp)"
+  export NP_LOG="$(mktemp)"
   unset NAMESPACE_OVERRIDE K8S_NAMESPACE GATEWAY_NAMESPACE TELEMETRY_REQUIRE_SCOPE_IN_CLUSTER
+  unset NP_RBAC_CLUSTER_ROLE NP_RBAC_SUBJECT
   export K8S_SERVICE_ACCOUNT_NAMESPACE_FILE="$BATS_TEST_TMPDIR/serviceaccount-namespace"
 
   # Cluster state the kubectl mock answers from
@@ -25,6 +27,7 @@ setup() {
   export MOCK_PODS_NS=""         # namespace of the pods matching a selector
   export MOCK_NAMESPACES=""      # existing namespaces as name=<nullplatform label>, space separated
   export MOCK_NAMESPACE_ERROR="" # error reading a namespace
+  export MOCK_ACCESS_NS=""       # namespaces the ServiceAccount already has access to, space separated
 
   kubectl() {
     echo "$*" >> "$KUBECTL_LOG"
@@ -34,6 +37,10 @@ setup() {
         printf '%b' "$MOCK_SCOPE_NS" ;;
       "get pods -A -l "*)
         printf '%s' "$MOCK_PODS_NS" ;;
+      "get deployments,services,cronjobs,jobs -n "*" -l scope_id="*)
+        printf '%b' "$MOCK_SCOPE_NS" ;;
+      "auth can-i list secrets -n "*)
+        [[ " $MOCK_ACCESS_NS " == *" $6 "* ]] ;;
       "get namespace "*" --ignore-not-found "*)
         [ -z "$MOCK_NAMESPACE_ERROR" ] || { echo "$MOCK_NAMESPACE_ERROR" >&2; return 1; }
         local entry
@@ -51,6 +58,22 @@ setup() {
   np_scope_failure() { echo "$1" >> "$FAILURE_LOG"; }
   export -f np_scope_failure
 
+  # nullplatform answers a context build from MOCK_SCOPE_CONTEXT, with the
+  # entities of MOCK_SCOPE_ENTITIES when the scope's NRN is given
+  export MOCK_SCOPE_CONTEXT='{"scope": {"id": "scope-1", "nrn": "organization=1:account=20:namespace=300:application=4000:scope=scope-1"}, "providers": {}}'
+  export MOCK_SCOPE_ENTITIES='{"namespace": {"slug": "payments"}, "account": {"slug": "acme"}}'
+  export MOCK_NP_ERROR=""
+  np() {
+    echo "$*" >> "$NP_LOG"
+    [ -z "$MOCK_NP_ERROR" ] || { echo "$MOCK_NP_ERROR" >&2; return 1; }
+    if [[ "$*" == *entity_nrn* ]]; then
+      echo "$MOCK_SCOPE_CONTEXT" | jq -c --argjson entities "$MOCK_SCOPE_ENTITIES" '. + $entities'
+    else
+      echo "$MOCK_SCOPE_CONTEXT"
+    fi
+  }
+  export -f np
+
   export CONTEXT='{
     "scope": {"id": "scope-1", "dimensions": {"environment": "production"}},
     "namespace": {"id": 300, "slug": "payments"},
@@ -59,12 +82,21 @@ setup() {
 }
 
 teardown() {
-  rm -f "$KUBECTL_LOG" "$FAILURE_LOG"
-  unset -f kubectl log np_scope_failure
+  rm -f "$KUBECTL_LOG" "$FAILURE_LOG" "$NP_LOG"
+  unset -f kubectl log np_scope_failure np
 }
 
 assert_no_namespace_read() {
   [ -z "$(grep -F "get namespace " "$KUBECTL_LOG")" ]
+}
+
+# Permissions only in namespaces labeled nullplatform=true (agent chart, scope: labeled)
+labeled_access() {
+  export NP_RBAC_CLUSTER_ROLE=scopes-role NP_RBAC_SUBJECT=agents:worker
+}
+
+assert_no_cluster_wide_read() {
+  [ -z "$(grep -F -- " -A " "$KUBECTL_LOG")" ]
 }
 
 # =============================================================================
@@ -509,4 +541,177 @@ assert_no_namespace_read() {
   run k8s_scope_runs_here ""
   [ "$status" -eq 0 ]
   [ ! -s "$KUBECTL_LOG" ]
+}
+
+@test "k8s_scope_runs_here: with permissions only in labeled namespaces, looks in the scope's namespace" {
+  labeled_access
+  export TELEMETRY_REQUIRE_SCOPE_IN_CLUSTER=true K8S_NAMESPACE="team-a"
+  export MOCK_ACCESS_NS="team-a" MOCK_SCOPE_NS="team-a\n"
+
+  k8s_scope_runs_here "scope-1"
+
+  grep -qF "get deployments,services,cronjobs,jobs -n team-a -l scope_id=scope-1" "$KUBECTL_LOG"
+  assert_no_cluster_wide_read
+}
+
+@test "k8s_scope_runs_here: with permissions only in labeled namespaces, fails when the scope's namespace holds none of its objects" {
+  labeled_access
+  export TELEMETRY_REQUIRE_SCOPE_IN_CLUSTER=true K8S_NAMESPACE="team-a"
+  export MOCK_ACCESS_NS="team-a"
+
+  run k8s_scope_runs_here "scope-1"
+
+  [ "$status" -eq 1 ]
+  assert_contains "$output" "scope scope-1 has no deployments, services, cronjobs or jobs in this cluster"
+}
+
+@test "k8s_scope_runs_here: with permissions only in labeled namespaces, succeeds when the namespace cannot be resolved" {
+  labeled_access
+  export TELEMETRY_REQUIRE_SCOPE_IN_CLUSTER=true MOCK_NP_ERROR="unauthorized"
+
+  run k8s_scope_runs_here "scope-1"
+
+  [ "$status" -eq 0 ]
+  assert_contains "$output" "could not check whether scope scope-1 runs in this cluster"
+}
+
+# =============================================================================
+# Permissions only in labeled namespaces: no lookup across namespaces
+# =============================================================================
+@test "resolve_k8s_namespace: with permissions only in labeled namespaces, uses the configured namespace without looking the scope up" {
+  labeled_access
+  export MOCK_SCOPE_NS="legacy\n" MOCK_ACCESS_NS="nullplatform"
+
+  resolve_k8s_namespace "nullplatform"
+
+  assert_equal "$K8S_NAMESPACE" "nullplatform"
+  assert_no_cluster_wide_read
+}
+
+@test "resolve_k8s_namespace: with permissions only in labeled namespaces, renders the pattern without looking the scope up" {
+  labeled_access
+  export MOCK_SCOPE_NS="legacy\n" MOCK_NAMESPACES="payments=true" MOCK_ACCESS_NS="payments"
+
+  resolve_k8s_namespace "{.namespace.slug}"
+
+  assert_equal "$K8S_NAMESPACE" "payments"
+  assert_equal "$K8S_NAMESPACE_RENDERED" "true"
+  assert_no_cluster_wide_read
+}
+
+@test "resolve_k8s_namespace: with permissions only in labeled namespaces, fails for a configured namespace without the label" {
+  labeled_access
+  export MOCK_NAMESPACES="apps="
+
+  run resolve_k8s_namespace "apps"
+
+  [ "$status" -eq 1 ]
+  assert_contains "$output" "Namespace 'apps' is not managed by nullplatform"
+  assert_equal "$(cat "$FAILURE_LOG")" "NamespaceNotManaged"
+}
+
+@test "resolve_k8s_namespace: with permissions only in labeled namespaces, a namespace that does not exist yet is resolved" {
+  labeled_access
+
+  resolve_k8s_namespace "{.namespace.slug}"
+
+  assert_equal "$K8S_NAMESPACE" "payments"
+}
+
+# =============================================================================
+# k8s_read_namespace
+# =============================================================================
+@test "k8s_read_namespace: returns the namespace of the matching pods" {
+  export MOCK_PODS_NS="payments"
+
+  k8s_read_namespace "scope-1" "scope_id=scope-1" "nullplatform"
+
+  assert_equal "$K8S_READ_NAMESPACE" "payments"
+  [ ! -s "$NP_LOG" ]
+}
+
+@test "k8s_read_namespace: falls back to the default when no pod matches" {
+  k8s_read_namespace "scope-1" "scope_id=scope-1" "nullplatform"
+
+  assert_equal "$K8S_READ_NAMESPACE" "nullplatform"
+}
+
+@test "k8s_read_namespace: with permissions only in labeled namespaces, resolves a fixed namespace from the scope's providers" {
+  labeled_access
+  export MOCK_ACCESS_NS="team-a" MOCK_PODS_NS="elsewhere"
+  export MOCK_SCOPE_CONTEXT=$(echo "$MOCK_SCOPE_CONTEXT" | jq -c '.providers["container-orchestration"].cluster.namespace = "team-a"')
+  export CONTEXT='{"arguments": {"scope_id": "scope-1"}}'
+
+  k8s_read_namespace "scope-1" "scope_id=scope-1" "nullplatform"
+
+  assert_equal "$K8S_READ_NAMESPACE" "team-a"
+  assert_equal "$(wc -l < "$NP_LOG" | tr -d ' ')" "1"
+  assert_contains "$(cat "$NP_LOG")" '--notification {"parameters":{"scope_id":"scope-1"}} --include scope,providers --provider-categories container-orchestration,scope-configurations'
+  assert_no_cluster_wide_read
+  assert_equal "$CONTEXT" '{"arguments": {"scope_id": "scope-1"}}'
+}
+
+@test "k8s_read_namespace: with permissions only in labeled namespaces, reads the entities a namespace pattern names" {
+  labeled_access
+  export MOCK_ACCESS_NS="payments" MOCK_NAMESPACES="payments=true"
+  export MOCK_SCOPE_CONTEXT=$(echo "$MOCK_SCOPE_CONTEXT" | jq -c '.providers["container-orchestration"].cluster.namespace = "{.namespace.slug}"')
+
+  k8s_read_namespace "scope-1" "scope_id=scope-1" "nullplatform"
+
+  assert_equal "$K8S_READ_NAMESPACE" "payments"
+  assert_equal "$(wc -l < "$NP_LOG" | tr -d ' ')" "2"
+  assert_contains "$(tail -1 "$NP_LOG")" '--notification {"entity_nrn":"organization=1:account=20:namespace=300:application=4000:scope=scope-1"} --include scope,application,namespace,account,providers'
+}
+
+@test "k8s_read_namespace: with permissions only in labeled namespaces, the operator's namespace is used when no provider sets one" {
+  labeled_access
+  export K8S_NAMESPACE="team-b" MOCK_ACCESS_NS="team-b"
+
+  k8s_read_namespace "scope-1" "scope_id=scope-1" "nullplatform"
+
+  assert_equal "$K8S_READ_NAMESPACE" "team-b"
+  assert_equal "$K8S_NAMESPACE" "team-b"
+}
+
+@test "k8s_read_namespace: with permissions only in labeled namespaces, reads nullplatform once per scope" {
+  labeled_access
+  export MOCK_ACCESS_NS="nullplatform"
+
+  k8s_read_namespace "scope-1" "scope_id=scope-1" "nullplatform"
+  k8s_read_namespace "scope-1" "scope_id=scope-1" "nullplatform"
+
+  assert_equal "$K8S_READ_NAMESPACE" "nullplatform"
+  assert_equal "$(wc -l < "$NP_LOG" | tr -d ' ')" "1"
+}
+
+@test "k8s_read_namespace: with permissions only in labeled namespaces, fails when the scope cannot be read" {
+  labeled_access
+  export MOCK_NP_ERROR="unauthorized"
+
+  run k8s_read_namespace "scope-1" "scope_id=scope-1" "nullplatform"
+
+  [ "$status" -eq 1 ]
+  assert_contains "$output" "Could not read scope scope-1 from nullplatform to resolve its namespace"
+}
+
+@test "k8s_read_namespace: with permissions only in labeled namespaces, fails when the scope's namespace lacks the label" {
+  labeled_access
+  export MOCK_NAMESPACES="team-a="
+  export MOCK_SCOPE_CONTEXT=$(echo "$MOCK_SCOPE_CONTEXT" | jq -c '.providers["container-orchestration"].cluster.namespace = "team-a"')
+
+  run k8s_read_namespace "scope-1" "scope_id=scope-1" "nullplatform"
+
+  [ "$status" -eq 1 ]
+  assert_contains "$output" "Namespace 'team-a' is not managed by nullplatform"
+}
+
+@test "k8s_read_namespace: with permissions only in labeled namespaces, uses the default without a scope id" {
+  labeled_access
+  export MOCK_ACCESS_NS="nullplatform"
+
+  k8s_read_namespace "null" "application_id=4000" "nullplatform"
+
+  assert_equal "$K8S_READ_NAMESPACE" "nullplatform"
+  [ ! -s "$NP_LOG" ]
+  grep -qF "auth can-i list secrets -n nullplatform" "$KUBECTL_LOG"
 }

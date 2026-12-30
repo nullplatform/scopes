@@ -95,6 +95,16 @@ if command -v deployment_lock_applies >/dev/null 2>&1 && deployment_lock_applies
   export NP_DEPLOY_LOCK_HOLDER="${HOSTNAME:-worker}.$$.${RANDOM}${RANDOM}"
   NP_DEPLOY_LOCK_NAMESPACE="$(deployment_lock_namespace)"
   export NP_DEPLOY_LOCK_NAMESPACE
+  # shellcheck source=/dev/null
+  source "$SERVICE_PATH/utils/ensure_namespace_access"
+  if k8s_labeled_access; then
+    # shellcheck source=/dev/null
+    source "$SERVICE_PATH/logging"
+    if ! ensure_k8s_namespace_access "$NP_DEPLOY_LOCK_NAMESPACE"; then
+      log error "❌ No access to namespace $NP_DEPLOY_LOCK_NAMESPACE, where the deploy lock is kept (K8S_NAMESPACE or NP_DEPLOY_LOCK_NAMESPACE)"
+      exit 1
+    fi
+  fi
   deployment_lock_try_acquire
   if [ $? -eq 1 ]; then
     LOCK_WAIT_CMD=(np service workflow exec --no-output --workflow "$SERVICE_PATH/deployment/workflows/lock_wait.yaml" --build-context --include-secrets)
@@ -112,6 +122,9 @@ if command -v deployment_lock_applies >/dev/null 2>&1 && deployment_lock_applies
     trap 'rc=$?; kill "$LOCK_RENEWER" 2>/dev/null; deployment_lock_release; exit "$rc"' EXIT
 
     exit_if_already_applied
+  elif k8s_labeled_access; then
+    log error "❌ Could not take the deploy lock in namespace $NP_DEPLOY_LOCK_NAMESPACE (K8S_NAMESPACE or NP_DEPLOY_LOCK_NAMESPACE): check that the namespace exists"
+    exit 1
   else
     echo "Deployment lock not available on scope $SCOPE_ID: running without it"
   fi

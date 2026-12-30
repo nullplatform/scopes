@@ -32,10 +32,13 @@ _RESOLVE_BALANCER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # True when an autocreate dummy ingress for the ALB exists in any namespace and
 # is younger than the autocreate timeout (plus a margin): the Load Balancer
 # Controller is still creating the ALB. An older one means the ALB never came up.
+# Only the scope's namespace is checked when ingresses cannot be listed across
+# namespaces (see utils/ensure_namespace_access).
 # Assumes true when the ingresses cannot be read.
 alb_is_provisioning() {
-  local alb_name="$1" ingresses timeout fresh
-  if ! ingresses=$(kubectl get ingress -A -l "nullplatform-autocreate=true,alb_name=$alb_name" -o json 2>/dev/null); then
+  local alb_name="$1" ingresses timeout fresh where=(-A)
+  if k8s_labeled_access; then where=(-n "$K8S_NAMESPACE"); fi
+  if ! ingresses=$(kubectl get ingress "${where[@]}" -l "nullplatform-autocreate=true,alb_name=$alb_name" -o json 2>/dev/null); then
     log warn "⚠️  Could not list ingresses to check whether ALB '$alb_name' is being provisioned; assuming it is" >&2
     return 0
   fi
