@@ -1,0 +1,10 @@
+steps:
+  # The Route only serves the scope's main domain: its custom domains are not activated.
+  - name: apply
+    type: script
+    post:
+      name: deployment_checks
+      type: workflow
+      steps:
+        - name: notify_active_domains
+          action: skip

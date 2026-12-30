@@ -41,7 +41,7 @@
             ],
             "order": 3,
             "title": "Prefix scope domains with the account slug",
-            "description": "Whether a scope's domain carries the account slug as a label.",
+            "description": "Whether a scope's domain carries the account slug as a label. It adds a level to the domain (<scope>.<account>.<apps domain>), which the router's wildcard certificate does not cover.",
             "default": "false"
           }
         }

@@ -11,7 +11,7 @@ configuration:
   DOMAIN: nullapps.io
 #  PRIVATE_DOMAIN: nullapps.io
   USE_ACCOUNT_SLUG: false
-  DNS_TYPE: route53 # Available values route53 | azure | external_dns
+  DNS_TYPE: route53 # Available values route53 | azure | external_dns | openshift_router (ocp/ only)
   K8S_FLAVOR: eks # The cluster variant (eks | aks | aro | gke | onprem | ocp) — independent of DNS_TYPE
   ALB_RECONCILIATION_ENABLED: false
   ALB_MAX_CAPACITY: 75

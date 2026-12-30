@@ -126,7 +126,15 @@ The agent's environment takes precedence over `ocp/values.yaml`, and tofu-module
   extra_envs              = { K8S_FLAVOR = "ocp" }
 ```
 
-The agent chart already grants the permissions on Routes that this needs.
+These settings reach every package the agent runs. `np-containers` does not support them, so give it an agent of its own.
+
+The agent chart already grants the permissions on Routes that this needs. The pods run as root (`runAsUser: 0`), which the default SCC does not admit, and each scope has its own service account. Grant `anyuid` to the service accounts of every namespace that holds scopes:
+
+```bash
+oc adm policy add-scc-to-group anyuid system:serviceaccounts:<namespace>
+```
+
+Each scope is published on its main domain only: additional ports are not offered, and custom domains are not activated.
 
 ## Installing a Custom Scope
 

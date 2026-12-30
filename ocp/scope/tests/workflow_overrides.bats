@@ -1,10 +1,10 @@
 #!/usr/bin/env bats
 # =============================================================================
 # Tests that verify ocp workflows override the base k8s steps that do not apply
-# to OpenShift: DNS records and the Ingress diagnostics.
+# to OpenShift: DNS records, custom domains and the Ingress diagnostics.
 #
 # Contract:
-#   - Overlay must mark the DNS step with `action: skip`.
+#   - Overlay must mark the DNS and custom domain steps with `action: skip`.
 #   - Base workflow must still declare the step under the same name, otherwise
 #     a rename upstream would silently re-enable the step here.
 #   - Diagnose must run every folder of the base workflow but networking.
@@ -45,6 +45,19 @@ diagnose_folders() {
     assert_equal "$status" "0"
     assert_contains "$output" "action: skip"
   done
+}
+
+# =============================================================================
+# custom domains
+# =============================================================================
+@test "ocp initial overlay skips the custom domain activation the base declares" {
+  run grep -A 2 "name: notify_active_domains" "$BASE/deployment/workflows/initial.yaml"
+  assert_equal "$status" "0"
+  assert_contains "$output" "deployment/notify_active_domains"
+
+  run grep -A 1 "name: notify_active_domains" "$OVERLAY/deployment/workflows/initial.yaml"
+  assert_equal "$status" "0"
+  assert_contains "$output" "action: skip"
 }
 
 # =============================================================================

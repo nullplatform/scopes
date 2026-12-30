@@ -39,7 +39,6 @@
          "cpu_millicores_limit",
          "fixed_instances",
          "scheduled_stop",
-         "additional_ports",
          "main_http_port",
          "protocol",
          "continuous_delivery"
@@ -169,25 +168,6 @@
                            "type":"Control",
                            "label":"Main HTTP Port",
                            "scope":"#/properties/main_http_port"
-                        },
-                        {
-                           "type":"Control",
-                           "scope":"#/properties/additional_ports",
-                           "options":{
-                              "detail":{
-                                 "type":"VerticalLayout",
-                                 "elements":[
-                                    {
-                                       "type":"Control",
-                                       "scope":"#/properties/port"
-                                    },
-                                    {
-                                       "type":"Control",
-                                       "scope":"#/properties/type"
-                                    }
-                                 ]
-                              }
-                           }
                         }
                      ]
                   },
@@ -626,40 +606,6 @@
             "minimum":1024,
             "maximum":65535,
             "description":"Port where your application's main HTTP listener binds. Default 8080."
-         },
-         "additional_ports":{
-            "type":"array",
-            "items":{
-               "type":"object",
-               "required":[
-                  "port",
-                  "type"
-               ],
-               "properties":{
-                  "port":{
-                     "type":"integer",
-                     "title":"Port Number",
-                     "maximum":55535,
-                     "minimum":1024,
-                     "description":"The port number your application binds and the scope exposes (1024-55535). Its traffic-manager sidecar takes this port plus 10000."
-                  },
-                  "type":{
-                     "enum":[
-                        "GRPC",
-                        "HTTP"
-                     ],
-                     "type":"string",
-                     "title":"Port Type",
-                     "default": "HTTP",
-                     "description":"The protocol type for this port"
-                  }
-               }
-            },
-            "title":"Additional Ports",
-            "default":[
-
-            ],
-            "description":"Configure additional ports for your application"
          },
          "continuous_delivery":{
             "type":"object",
